@@ -217,3 +217,82 @@ async def test_board_mode_stops_before_throttle(monkeypatch):
     assert result["boarded"] and "camp_departure" not in result
     flow._brake_to_rest.assert_awaited_once_with(game, "Space")
     flow.launch_toward_west.assert_not_called()
+
+
+
+def _retry_game(tmp_path, *, mode=FULL, retries=3):
+    return SimpleNamespace(
+        ctx=Run(Mock(), mode, base=tmp_path),
+        options=Options.parse({"运行到": mode, "统计素材": False, "失败重试次数": retries}),
+        input=SimpleNamespace(reason=None, release=AsyncMock()),
+        capture_evidence=AsyncMock(return_value="frame.jpg"),
+    )
+
+
+def _fail_until(monkeypatch, code, message, failures, *, boarded=True):
+    calls = []
+
+    async def one_round(game, opt, run, attempt):
+        calls.append(attempt)
+        if len(calls) <= failures:
+            attempt["boarded"] = boarded
+            raise TaskError(code, message)
+        attempt["boarded"] = True
+        return "完成"
+
+    monkeypatch.setattr(run, "verify_machine", AsyncMock(return_value=None))
+    monkeypatch.setattr(run, "one_round", one_round)
+    return calls
+
+
+async def test_boarded_failure_dismounts_clears_and_restarts(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path)
+    calls = _fail_until(monkeypatch, "overworld_v2_patrol_end_unconfirmed", "地图确认位置失败", 1)
+    recovery = AsyncMock(return_value=True)
+    monkeypatch.setattr(flow, "restart_clear_wanted", recovery)
+    assert await run.execute(game) == "完成"
+    assert len(calls) == 2
+    recovery.assert_awaited_once()
+    assert game.ctx.data["attempts"][0]["failure"]["code"] == "overworld_v2_patrol_end_unconfirmed"
+    assert game.ctx.data["attempts"][0]["recovery"] is True
+    assert game.ctx.data["attempts"][1]["retry"] == 1
+
+
+async def test_before_board_failure_restarts_without_dismount(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path)
+    calls = _fail_until(monkeypatch, "boarding_unconfirmed", "未确认驾驶位", 1, boarded=False)
+    recovery = AsyncMock()
+    monkeypatch.setattr(flow, "restart_clear_wanted", recovery)
+    assert await run.execute(game) == "完成"
+    assert len(calls) == 2
+    recovery.assert_not_awaited()
+    assert "recovery" not in game.ctx.data["attempts"][0]
+
+
+async def test_retry_cap_stops_after_three(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path, retries=3)
+    calls = _fail_until(monkeypatch, "overworld_v2_patrol_end_unconfirmed", "地图确认位置失败", 99)
+    monkeypatch.setattr(flow, "restart_clear_wanted", AsyncMock(return_value=True))
+    with pytest.raises(TaskError, match="地图确认位置失败"):
+        await run.execute(game)
+    assert len(calls) == 4
+    assert len(game.ctx.data["attempts"]) == 4
+
+
+async def test_non_retryable_error_stops_immediately(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path)
+    calls = _fail_until(monkeypatch, "no_video", "截图纯色", 99)
+    monkeypatch.setattr(flow, "restart_clear_wanted", AsyncMock(return_value=True))
+    with pytest.raises(TaskError, match="截图纯色"):
+        await run.execute(game)
+    assert len(calls) == 1
+
+
+async def test_check_and_road_never_retry(tmp_path, monkeypatch):
+    for mode in (CHECK, ROAD):
+        game = _retry_game(tmp_path, mode=mode)
+        calls = _fail_until(monkeypatch, "boarding_unconfirmed", "未确认驾驶位", 99)
+        monkeypatch.setattr(flow, "restart_clear_wanted", AsyncMock(return_value=True))
+        with pytest.raises(TaskError, match="未确认驾驶位"):
+            await run.execute(game)
+        assert len(calls) == 1

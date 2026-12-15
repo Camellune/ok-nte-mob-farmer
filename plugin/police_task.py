@@ -14,7 +14,7 @@ from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, Options
 class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.name = "锄大地 v2（警车版）"
+        self.name = "异环 · 自动废弃演训场"
         self.description = "从废弃演训场南侧电话亭出发。支持 Windows 端游和 OK-NTE 云游戏，每次一轮。"
         self.support_schedule_task = True
         self.icon = str(Path(__file__).with_name("patrol.svg"))

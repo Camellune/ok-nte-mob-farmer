@@ -2330,6 +2330,40 @@ async def stage_clear_wanted_via_tutorial(game, *, from_driver=False, from_wante
     }
 
 
+async def dismount_if_needed(game):
+    pixels = reference(await game.frame(fresh=True))
+    in_driver = (
+        stopped_police_meter(pixels)
+        or police_driver_meter(pixels)
+        or police_driver_hud(await game.texts(DRIVE_HELP, fresh=False))
+    )
+    if not in_driver:
+        return False
+    await _brake_to_rest(game, "Space")
+    await game.press("f", settle=1.0)
+    await game.wait_map(timeout=30)
+    await _log(game, "已刹停并下车，回到大世界")
+    return True
+
+
+async def restart_clear_wanted(game, err):
+    await game.input.release()
+    try:
+        await dismount_if_needed(game)
+        err.details["recovery"] = await stage_clear_wanted_via_tutorial(game, from_wanted_road=True)
+        await _log(game, "已下车消星并确认零星，准备从头再来")
+        return True
+    except TaskError as secondary:
+        err.details["recovery_error"] = secondary.message
+        from .detention import detention_entry, leave_detention
+
+        if await detention_entry(game):
+            err.details["detention"] = await leave_detention(game, teleport=True)
+            return True
+        await _log(game, f"重试前消星未完成，{secondary.message}")
+        return False
+
+
 async def _wanted_driver(game):
     pixels = reference(await game.frame(fresh=True))
     if not (

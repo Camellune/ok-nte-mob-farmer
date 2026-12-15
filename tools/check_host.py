@@ -59,7 +59,7 @@ def check(host, archive):
                 key = "nte_police_patrol"
                 assert routine.task_for_id(key) is task
                 assert routine.normalize_items()[-1] == {"id": key, "enabled": False}
-                assert task.config["取车失败重试次数"] == 0
+                assert task.config["失败重试次数"] == 3
                 assert task.config["罚款总上限（方斯）"] == 0
                 assert len(task.config_type["编队"]["options"]) == 8
                 assert Path(task.icon).is_file()

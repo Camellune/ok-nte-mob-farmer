@@ -35,7 +35,7 @@ def game_stub(tmp_path, **config):
 def test_first_run_is_full_without_automatic_spending():
     opt = Options.parse({})
     assert opt.mode == FULL
-    assert (opt.budget, opt.max_pickup_retries) == (0, 0)
+    assert (opt.budget, opt.max_retries) == (0, 3)
     assert (opt.team_slot, opt.member_slot, opt.has_canhong) == (None, 1, True)
     opt = Options.parse(
         {"编队": "第 6 队", "出场角色": "4 号位", "取车方式": DIRECT, "电话亭左移（毫秒）": 1450}
@@ -58,7 +58,7 @@ def test_windows_locked_report_has_fallback(tmp_path, monkeypatch):
         {"取车方式": DIRECT, "编队": SEARCH},
         {"罚款总上限（方斯）": True},
         {"罚款总上限（方斯）": -1},
-        {"取车失败重试次数": 3},
+        {"失败重试次数": 4},
         {"镜头每度移动量": float("nan")},
         {"统计素材": "false"},
         {"出场角色": "0 号位"},

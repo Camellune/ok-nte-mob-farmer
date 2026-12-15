@@ -42,46 +42,78 @@ async def execute(game):
     if summary := await verify_machine(game):
         return summary
 
-    async def acquire():
-        attempt = {}
+    retryable = opt.mode in {BOARD, GATE, FULL}
+    for number in range(1, opt.max_retries + 2):
+        attempt = {"round": number}
+        if number > 1:
+            attempt["retry"] = number - 1
         run.data["attempts"].append(attempt)
-        run.stage("南侧电话亭与编队")
-        prep = await flow.stage_prepare(game, settings=opt)
-        if prep["phone"] != "active":
-            raise TaskError("phone_locked", "请先激活废弃演训场南侧电话亭")
-        attempt["party"] = prep["party_selection"]
-        await game.capture_evidence("booth_and_party", fresh=True)
-        if opt.mode == CHECK:
-            return None
-        run.stage("追踪演训场、召车和智能驾驶")
-        attempt["road"] = await flow.stage_flag_and_camp(game)
-        if opt.mode == ROAD:
-            return None
-        run.stage("调至晴天 12:00")
-        attempt["clock"] = await flow.stage_set_camp_time(game, daylight=True)
-        run.stage("飞鸟附近触发一星、返回路肩")
-        attempt["wanted"] = await flow.stage_trigger_wanted(game)
-        run.stage("寻找警车、核对驾驶位")
-        boarded = await flow.stealth_and_board(game, to_camp=True)
-        if not boarded.get("boarded"):
-            raise TaskError("boarding_unconfirmed", "未确认驾驶位")
-        attempt["boarding"] = boarded
-        return boarded
+        try:
+            return await one_round(game, opt, run, attempt)
+        except TaskError as error:
+            attempt["failure"] = {
+                "attempt": number,
+                "code": error.code,
+                "message": error.message,
+            }
+            run.flush()
+            boarded = attempt.get("boarded", False)
+            if not retryable or number > opt.max_retries or not _can_retry(game, error, boarded):
+                raise
+            release = getattr(getattr(game, "input", None), "release", None)
+            if callable(release):
+                await release()
+            if boarded:
+                attempt["recovery"] = await flow.restart_clear_wanted(game, error)
+                if not attempt["recovery"]:
+                    raise
+                await _log(game, f"第 {number}/{opt.max_retries} 次整轮重试，已下车消星，从头再来")
+            else:
+                await _log(game, f"第 {number}/{opt.max_retries} 次整轮重试，尚未拿到警车，从头再来")
+            run.flush()
 
-    async def save_failure(failure):
-        run.data["attempts"][-1]["failure"] = failure
-        run.flush()
 
-    boarding = await flow.pickup_with_retries(game, acquire, opt.max_pickup_retries, save_failure)
+def _can_retry(game, error, boarded):
+    if error.code in {"no_video", "account_in_use", "detention_manual", "phone_locked", "on_vehicle"}:
+        return False
+    if getattr(getattr(game, "input", None), "reason", None):
+        return False
+    return True
+
+
+async def _log(game, msg):
+    log = getattr(getattr(game, "ctx", None), "log", None)
+    if callable(log):
+        log(msg)
+
+
+async def one_round(game, opt, run, attempt):
+    run.stage("南侧电话亭与编队")
+    prep = await flow.stage_prepare(game, settings=opt)
+    if prep["phone"] != "active":
+        raise TaskError("phone_locked", "请先激活废弃演训场南侧电话亭")
+    attempt["party"] = prep["party_selection"]
+    await game.capture_evidence("booth_and_party", fresh=True)
     if opt.mode == CHECK:
-        party = run.data["attempts"][-1]["party"]
-        return f"已核对南侧电话亭，第 {party['team_slot']} 队 {party['slot']} 号位 {party['name']}"
+        return f"已核对南侧电话亭，第 {attempt['party']['team_slot']} 队 {attempt['party']['slot']} 号位 {attempt['party']['name']}"
+    run.stage("追踪演训场、召车和智能驾驶")
+    attempt["road"] = await flow.stage_flag_and_camp(game)
     if opt.mode == ROAD:
         return "已确认公路停车、下车和取消演训场追踪"
+    run.stage("调至晴天 12:00")
+    attempt["clock"] = await flow.stage_set_camp_time(game, daylight=True)
+    run.stage("飞鸟附近触发一星、返回路肩")
+    attempt["wanted"] = await flow.stage_trigger_wanted(game)
+    run.stage("寻找警车、核对驾驶位")
+    boarded = await flow.stealth_and_board(game, to_camp=True)
+    if not boarded.get("boarded"):
+        raise TaskError("boarding_unconfirmed", "未确认驾驶位")
+    attempt["boarding"] = boarded
+    attempt["boarded"] = True
     if opt.mode != BOARD:
         async with collect_patrol_pickups(game, run.data):
             run.stage("公路起步至南门示范点")
-            launch = boarding.get("camp_departure")
+            launch = boarded.get("camp_departure")
             if not launch:
                 raise TaskError("launch_missing", "缺少本轮独立取车起步车位")
             gate = await drive_to_doorstep(game, launch)

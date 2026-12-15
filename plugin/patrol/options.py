@@ -29,7 +29,7 @@ CHOICES = {
 }
 DEFAULTS = {
     **{key: values[0] for key, values in CHOICES.items()},
-    "取车失败重试次数": 0,
+    "失败重试次数": 3,
     "脱困重试次数": 5,
     "本轮时限（分钟）": 30,
     "罚款总上限（方斯）": 0,
@@ -44,7 +44,7 @@ DESCRIPTIONS = {
     "编队": "可用当前队伍、自动找残虹或切换至第 1–6 队。结束后保留选中的编队。",
     "取车方式": "残虹隐身会在确认一星后使用 G。其他角色请选择直接取车。",
     "出场角色": "核对并切换到指定号位。隐身模式要求这个号位是残虹。",
-    "取车失败重试次数": "0–2。仅在确认已消星或出狱回到电话亭后重新开始。",
+    "失败重试次数": "0–3。整轮失败后从头再来；拿车后失败会先下车消星。0 表示失败即停止。",
     "脱困重试次数": "0–5。各段遇阻时尝试恢复的上限。",
     "本轮时限（分钟）": "5–60。包含取车重试，超时立即松键并结束。",
     "罚款总上限（方斯）": "0 表示被拘留时停止。填正整数才允许自动缴费，金额不明或超过剩余额度就停止。",
@@ -63,7 +63,7 @@ class Options:
     auto_find: bool
     has_canhong: bool
     member_slot: int
-    max_pickup_retries: int
+    max_retries: int
     max_stuck_retries: int
     minutes: int
     budget: int
@@ -104,7 +104,7 @@ class Options:
             auto_find=team == SEARCH,
             has_canhong=stealth,
             member_slot=SLOTS.index(values["出场角色"]) + 1,
-            max_pickup_retries=number("取车失败重试次数", 0, 2),
+            max_retries=number("失败重试次数", 0, 3),
             max_stuck_retries=number("脱困重试次数", 0, 5),
             minutes=number("本轮时限（分钟）", 5, 60),
             budget=number("罚款总上限（方斯）", 0, 1000000),

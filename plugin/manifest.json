@@ -1,6 +1,6 @@
 {
   "file_name": "nte_police_patrol",
-  "script_name": "锄大地 v2 · 警车巡场",
-  "version": "0.2.3",
+  "script_name": "异环 · 自动废弃演训场",
+  "version": "0.2.4",
   "tasks": [["police_task", "PolicePatrolTask"]]
 }

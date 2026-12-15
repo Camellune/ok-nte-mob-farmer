@@ -13,6 +13,7 @@ from ...common.map_icons import (
     selected_camp_icon,
     tap_landmark,
 )
+from ...common.vehicle_key import ensure_summon_bike
 from ...common.visual import normalized_text
 from ...errors import TaskError
 
@@ -458,7 +459,10 @@ async def mount(game, *, recover_spawn=False, booth_strafe_seconds=1.30):
     await control.hold("a", booth_strafe_seconds if from_booth else 0.9)
     await control.hold("w", 0.85)
     for attempt in range(2):
-        await game.press("t")
+        if attempt == 0:
+            await ensure_summon_bike(game)
+        else:
+            await game.press("t")
         try:
             await game.wait_text("驾驶", INTERACT, timeout=7)
             break
