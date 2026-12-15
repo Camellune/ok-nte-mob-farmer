@@ -4,16 +4,16 @@
 
 适用于 Windows 版 [OK-NTE](https://github.com/BnanZ0/ok-nte) 的《异环》巡场插件。支持本机端游和 OK-NTE 内置云游戏。默认从废弃演训场南侧电话亭出发，完成取车、南门定位、营内 17 段巡场、中央停车和角色教学消星，每次启动运行一轮。
 
-**[下载 v0.2.4 安装包](https://github.com/Camellune/ok-nte-drill-ground/releases/download/v0.2.4/nte_police_patrol_v0.2.4.okscript)** · [发行页与校验文件](https://github.com/Camellune/ok-nte-drill-ground/releases/tag/v0.2.4) · [模型来源与许可](plugin/NOTICE.md) · [上游原仓库](https://github.com/alphaply/ok-nte-police-patrol)
+**[下载 v0.3.1 安装包](https://github.com/Camellune/ok-nte-mob-farmer/releases/download/v0.3.1/nte_police_patrol_v0.3.1.okscript)** · [发行页与校验文件](https://github.com/Camellune/ok-nte-mob-farmer/releases/tag/v0.3.1) · [模型来源与许可](plugin/NOTICE.md) · [上游原仓库](https://github.com/alphaply/ok-nte-police-patrol)
 
 ## 升级与安装
 
-已通过 GitHub 安装的用户，在「插件」找到「异环 · 自动废弃演训场」，点击「检查更新」。确认更新后完全退出并重新启动 OK-NTE，核对插件版本为 `0.2.4`。已装旧名「锄大地 v2 · 警车巡场」的用户需从新仓库重新安装一次，已有设置不会自动带过来。首次安装默认执行「完整巡场并消星」，如旧版曾保存其他阶段，仍会按原选择运行。
+已通过 GitHub 安装的用户，在「插件」找到「异环 · 自动废弃演训场」，点击「检查更新」。确认更新后完全退出并重新启动 OK-NTE，核对插件版本为 `0.3.1`。已装旧名「锄大地 v2 · 警车巡场」的用户需从新仓库重新安装一次，已有设置不会自动带过来。首次安装默认执行「完整巡场并消星」，如旧版曾保存其他阶段，仍会按原选择运行。
 
 任选一种方式即可。安装前请确认你信任插件源码和发布者。[ok-script 插件说明](https://ok-script.com/docs/plugins/)
 
-- **从本地安装**　打开 OK-NTE 的「插件 → 从 ZIP 添加」，直接选择 `nte_police_patrol_v0.2.4.okscript`。保留原扩展名，无需解压。GitHub 自动生成的 Source code 压缩包只供阅读源码。
-- **从 GitHub 安装**　在「插件 → 从 GitHub 添加」输入 `Camellune/ok-nte-drill-ground`，按界面提示安装。后续可以通过插件页检查更新。若要从上游原仓库安装，输入 `alphaply/ok-nte-police-patrol`（上游版本为 0.2.1，不含本库修复）。
+- **从本地安装**　打开 OK-NTE 的「插件 → 从 ZIP 添加」，直接选择 `nte_police_patrol_v0.3.1.okscript`。保留原扩展名，无需解压。GitHub 自动生成的 Source code 压缩包只供阅读源码。
+- **从 GitHub 安装**　在「插件 → 从 GitHub 添加」输入 `Camellune/ok-nte-mob-farmer`，按界面提示安装。后续可以通过插件页检查更新。若要从上游原仓库安装，输入 `alphaply/ok-nte-police-patrol`（上游版本为 0.2.1，不含本库修复）。
 
 在一次性任务列表找到「异环 · 自动废弃演训场」，点击设置。安装包已含模型和界面图，直接使用宿主的 OpenVINO、OpenCV 和 OCR。无需另装 Python、下载权重、启动云端服务或修改 OK-NTE 源码。
 
@@ -91,6 +91,8 @@ uv pip install -r ..\ok-nte\requirements.txt pytest pytest-asyncio ruff
 设置 `$env:PATROL_TEST_EDGE='1'` 后再运行上面的宿主检查，会额外使用 Edge 的隔离离线页面验证云游戏输入。云游戏视频、实机地图位移、战斗交互和车辆驾驶仍需实机验收。
 
 ## 移植版更新记录
+
+- **v0.3.1**：仓库改名为 `ok-nte-mob-farmer`。版本号提升到 0.3.1，功能与 v0.2.4 一致。旧仓库地址会自动跳转到新地址，通过 GitHub 安装的旧版可在插件页检查更新到本版。
 
 - **v0.2.4**：按 `T` 叫车前新增智能选车。
   先看血条右侧 `T` 键旁的当前载具图标，已是智能驾驶摩托就直接按 `T` 呼唤。
