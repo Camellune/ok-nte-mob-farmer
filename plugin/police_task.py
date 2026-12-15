@@ -8,10 +8,13 @@ from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
 from .patrol.errors import Stopped, TaskError
+from .patrol.group_lock import FixedGroup
 from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, Options
 
 
 class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
+    group_name = FixedGroup("日常/周常")
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "异环 · 自动废弃演训场"
@@ -111,3 +114,11 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
 
         unload()
         super().on_destroy()
+
+
+try:
+    from .patrol.group_lock import inline_task_tab
+
+    inline_task_tab("nte_police_patrol")
+except Exception:
+    pass

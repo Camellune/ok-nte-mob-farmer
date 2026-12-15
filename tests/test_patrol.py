@@ -296,3 +296,14 @@ async def test_check_and_road_never_retry(tmp_path, monkeypatch):
         with pytest.raises(TaskError, match="未确认驾驶位"):
             await run.execute(game)
         assert len(calls) == 1
+
+
+def test_plugin_task_group_locked():
+    from plugin.patrol.group_lock import FixedGroup
+
+    class Dummy:
+        group_name = FixedGroup("日常/周常")
+
+    task = Dummy()
+    task.group_name = "异环 · 自动废弃演训场"
+    assert task.group_name == "日常/周常"
