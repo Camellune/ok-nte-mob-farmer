@@ -11,11 +11,11 @@ import pytest
 from plugin.patrol import native, run
 from plugin.patrol.errors import Stopped, TaskError
 from plugin.patrol.modules.overworld_v2 import detention
-from plugin.patrol.options import DIRECT, FULL, HERE, SEARCH, Options
+from plugin.patrol.options import DIRECT, FULL, HERE, Options
 from plugin.patrol.report import Run
 
 
-def game_stub(tmp_path, **config):
+def game_stub(tmp_path, _options=None, **config):
     channel = Mock()
     executor = SimpleNamespace(
         exit_event=threading.Event(),
@@ -27,7 +27,7 @@ def game_stub(tmp_path, **config):
     )
     task = Mock(executor=executor, _enabled=True)
     task.is_foreground.return_value = True
-    options = Options.parse(config)
+    options = _options or Options.parse(config)
     game = native.NativeGame(task, options, Run(task, options.mode, base=tmp_path))
     return game, channel
 
@@ -37,10 +37,11 @@ def test_first_run_is_full_without_automatic_spending():
     assert opt.mode == FULL
     assert (opt.budget, opt.max_retries) == (0, 3)
     assert (opt.team_slot, opt.member_slot, opt.has_canhong) == (None, 1, True)
-    opt = Options.parse(
-        {"编队": "第 6 队", "出场角色": "4 号位", "取车方式": DIRECT, "电话亭左移（毫秒）": 1450}
-    )
-    assert (opt.team_slot, opt.member_slot, opt.has_canhong, opt.strafe) == (6, 4, False, 1.45)
+    assert (opt.strafe, opt.camera_scale, opt.minutes) == (1.3, 7.0, 30)
+    opt = Options.parse({"编队": "第 6 队", "出场角色": "4 号位", "取车方式": DIRECT})
+    assert (opt.team_slot, opt.member_slot, opt.has_canhong) == (None, 4, False)
+    direct_team = Options.testing(team_slot=6, has_canhong=False)
+    assert (direct_team.team_slot, direct_team.member_slot, direct_team.has_canhong) == (6, 1, False)
 
 
 def test_windows_locked_report_has_fallback(tmp_path, monkeypatch):
@@ -55,18 +56,32 @@ def test_windows_locked_report_has_fallback(tmp_path, monkeypatch):
     "values",
     [
         {"编队": "第 7 队"},
-        {"取车方式": DIRECT, "编队": SEARCH},
-        {"罚款总上限（方斯）": True},
-        {"罚款总上限（方斯）": -1},
-        {"失败重试次数": 4},
-        {"镜头每度移动量": float("nan")},
+        {"取车方式": "步行"},
         {"统计素材": "false"},
+        {"保留现场截图": 1},
         {"出场角色": "0 号位"},
     ],
 )
 def test_reject_bad_config(values):
     with pytest.raises(TaskError):
         Options.parse(values)
+
+
+def test_written_down_values_ignore_config_override():
+    opt = Options.parse(
+        {
+            "失败重试次数": 99,
+            "本轮时限（分钟）": -5,
+            "罚款总上限（方斯）": -1,
+            "电话亭左移（毫秒）": 99999,
+            "镜头每度移动量": float("nan"),
+            "运行到": "仅核对电话亭和编队",
+            "起点": "已在南侧电话亭，核对后出发",
+        }
+    )
+    assert (opt.max_retries, opt.minutes, opt.budget) == (3, 30, 0)
+    assert (opt.strafe, opt.camera_scale) == (1.3, 7.0)
+    assert (opt.mode, opt.start) == (FULL, "自动传送至南侧电话亭")
 
 
 @pytest.mark.parametrize("event", ["pause", "focus", "disable", "job", "exit", "change"])
@@ -171,7 +186,7 @@ async def test_on_other_device_notice_no_more_input(tmp_path):
 
 
 async def test_manual_start_requires_player_near_booth(tmp_path, monkeypatch):
-    game, channel = game_stub(tmp_path, 起点=HERE)
+    game, channel = game_stub(tmp_path, _options=Options.testing(start=HERE))
     game.task.executor.next_frame.return_value = np.zeros((1080, 1920, 3), np.uint8)
     monkeypatch.setattr(native, "open_map", AsyncMock())
     monkeypatch.setattr(native, "find_north", AsyncMock(return_value=(700, 370)))
@@ -193,7 +208,7 @@ async def test_zero_budget_stops_before_detention_dialogue(tmp_path):
 
 
 async def test_total_budget_checked_before_modal_confirmation(tmp_path):
-    game, _ = game_stub(tmp_path, **{"罚款总上限（方斯）": 1000, "保留现场截图": False})
+    game, _ = game_stub(tmp_path, _options=Options.testing(budget=1000, screenshots=False))
     game.record_fine(800)
     game.find = AsyncMock(return_value=SimpleNamespace(x=0.8, y=0.8))
     game.texts = AsyncMock(return_value=[SimpleNamespace(text="缴纳罚款 300", score=0.97)])

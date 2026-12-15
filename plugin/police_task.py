@@ -1,6 +1,7 @@
 """Entry point registered by manifest.json. Heavy work starts in the task thread."""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from ok import TaskDisabledException
@@ -9,7 +10,7 @@ from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
 from .patrol.errors import Stopped, TaskError
 from .patrol.group_lock import FixedGroup
-from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, Options
+from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, HIDDEN, Options, STEALTH
 
 
 class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
@@ -18,22 +19,26 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "异环 · 自动废弃演训场"
-        self.description = "从废弃演训场南侧电话亭出发。支持 Windows 端游和 OK-NTE 云游戏，每次一轮。"
+        self.description = "从废弃演训场南侧电话亭出发，完整巡场并消星。支持 Windows 端游和 OK-NTE 云游戏。"
         self.support_schedule_task = True
         self.icon = str(Path(__file__).with_name("patrol.svg"))
         self.instructions = (
             "中文界面，16:9，至少 1920×1080，界面缩放和热键用默认值。"
             "先激活南侧电话亭，把支持智能驾驶的摩托车设为 T 当前载具。"
-            "默认完整巡场并消星。需要排查时可选自检或电话亭核对。"
-            "端游请保持前台，云游戏请保持游戏标签页可见。日常任务与一次性任务分别配置。"
+            "选残虹隐身时先在下方指定编队和残虹号位；其他角色选直接取车。"
+            "每次固定完整巡场并消星。端游请保持前台，云游戏请保持游戏标签页可见。"
         )
         self.default_config.update(DEFAULTS)
         self.config_description.update(DESCRIPTIONS)
         self.config_type.update(
             {key: {"type": "drop_down", "options": list(choices)} for key, choices in CHOICES.items()}
         )
+        self.config_type["取车方式"]["sub_configs"] = {STEALTH: "编队"}
+        for key in HIDDEN:
+            self.config_type[key] = {"hidden": True}
         self._active_input = None
         self._daily = None
+        self._mode_override = None
 
     def on_create(self):
         super().on_create()
@@ -57,6 +62,8 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         daily = getattr(routine, "_active_routine_task", None) is self
         owner = routine if daily else self
         settings = Options.parse(self.config)
+        if self._mode_override:
+            settings = replace(settings, mode=self._mode_override)
         report = Run(self, settings.mode)
         report.data["entry"] = "daily" if daily else "onetime"
         game = None

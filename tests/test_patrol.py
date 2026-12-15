@@ -13,7 +13,7 @@ from plugin.patrol.errors import TaskError
 from plugin.patrol.modules.overworld_v2 import vision
 from plugin.patrol.modules.overworld_v2 import workflow as flow
 from plugin.patrol.modules.overworld_v2.driving import CruiseResult
-from plugin.patrol.options import BOARD, CHECK, CURRENT, FULL, GATE, ROAD, SEARCH, Options
+from plugin.patrol.options import BOARD, CHECK, CURRENT, FULL, GATE, PRESETS, ROAD, SEARCH, Options
 from plugin.patrol.report import Run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "overworld_v2"
@@ -51,7 +51,7 @@ async def test_selected_endpoints_and_final_receipt(tmp_path, monkeypatch, mode,
     # actual stage sequencing, route construction, callbacks and JSON serialization.
     game = SimpleNamespace(
         ctx=Run(Mock(), mode, base=tmp_path),
-        options=Options.parse({"运行到": mode, "统计素材": False}),
+        options=Options.testing(mode=mode, pickups=False),
         capture_evidence=AsyncMock(return_value="frame.jpg"),
         last_parked_world_map=(100, None, None),
     )
@@ -127,7 +127,7 @@ async def test_selected_endpoints_and_final_receipt(tmp_path, monkeypatch, mode,
 async def test_no_driver_confirmed_means_no_cruising(monkeypatch, tmp_path):
     game = SimpleNamespace(
         ctx=Run(Mock(), FULL, base=tmp_path),
-        options=Options.parse({"运行到": FULL}),
+        options=Options.testing(),
         capture_evidence=AsyncMock(),
     )
     monkeypatch.setattr(run, "verify_machine", AsyncMock(return_value=None))
@@ -151,7 +151,7 @@ async def test_no_driver_confirmed_means_no_cruising(monkeypatch, tmp_path):
     ],
 )
 async def test_party_search_only_switches_to_verified_slot(monkeypatch, team, visited, outcome):
-    options = Options.parse({"编队": team, "出场角色": "2 号位"})
+    options = Options.testing(team_slot=PRESETS.index(team) + 1 if team in PRESETS else None, auto_find=team == SEARCH, member_slot=2)
     game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
     observed = []
 
@@ -206,7 +206,7 @@ async def test_retry_only_from_verified_recovery(details, can_retry):
 async def test_board_mode_stops_before_throttle(monkeypatch):
     game = SimpleNamespace(
         input=AsyncMock(),
-        options=Options.parse({"运行到": BOARD}),
+        options=Options.testing(mode=BOARD),
         frame=AsyncMock(return_value=SimpleNamespace(pixels=np.zeros((1080, 1920, 3), np.uint8))),
         capture_evidence=AsyncMock(),
     )
@@ -223,7 +223,7 @@ async def test_board_mode_stops_before_throttle(monkeypatch):
 def _retry_game(tmp_path, *, mode=FULL, retries=3):
     return SimpleNamespace(
         ctx=Run(Mock(), mode, base=tmp_path),
-        options=Options.parse({"运行到": mode, "统计素材": False, "失败重试次数": retries}),
+        options=Options.testing(mode=mode, pickups=False, max_retries=retries),
         input=SimpleNamespace(reason=None, release=AsyncMock()),
         capture_evidence=AsyncMock(return_value="frame.jpg"),
     )
@@ -307,3 +307,22 @@ def test_plugin_task_group_locked():
     task = Dummy()
     task.group_name = "异环 · 自动废弃演训场"
     assert task.group_name == "日常/周常"
+
+
+def test_config_layout_sub_config_and_hidden():
+    from plugin.patrol.options import CHOICES, DEFAULTS, HIDDEN, STEALTH, DIRECT
+
+    assert set(CHOICES) == {"取车方式", "编队", "出场角色"}
+    assert set(DEFAULTS) == {"取车方式", "编队", "出场角色", "统计素材", "保留现场截图"}
+    assert {
+        "失败重试次数",
+        "脱困重试次数",
+        "本轮时限（分钟）",
+        "罚款总上限（方斯）",
+        "电话亭左移（毫秒）",
+        "镜头每度移动量",
+        "运行到",
+        "起点",
+    } <= set(HIDDEN)
+    assert CHOICES["取车方式"] == [STEALTH, DIRECT]
+

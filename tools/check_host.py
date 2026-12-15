@@ -59,8 +59,10 @@ def check(host, archive):
                 key = "nte_police_patrol"
                 assert routine.task_for_id(key) is task
                 assert routine.normalize_items()[-1] == {"id": key, "enabled": False}
-                assert task.config["失败重试次数"] == 3
-                assert task.config["罚款总上限（方斯）"] == 0
+                from plugin.patrol.options import Options
+
+                parsed = Options.parse(task.config)
+                assert (parsed.max_retries, parsed.budget) == (3, 0)
                 assert len(task.config_type["编队"]["options"]) == 8
                 assert Path(task.icon).is_file()
                 from importlib import import_module
@@ -83,8 +85,8 @@ def check(host, archive):
                     (255, 255, 255),
                     3,
                 )
-                assert task.config["运行到"] == mod.FULL
-                assert routine.daily_task_config(key, task)["运行到"] == mod.FULL
+                assert Options.parse(task.config).mode == mod.FULL
+                assert Options.parse(routine.daily_task_config(key, task)).mode == mod.FULL
                 task.scene.set_game_capture_ready(True)
                 task.executor.interaction.move_mouse_relative = Mock(
                     side_effect=AssertionError("unexpected movement")
@@ -97,7 +99,7 @@ def check(host, archive):
                 with patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
                     # Run each task outside the executor polling loop, without keyboard access.
                     task.executor.onetime_tasks.remove(task)
-                    task.config["运行到"] = mod.PREFLIGHT
+                    task._mode_override = mod.PREFLIGHT
                     try:
                         task._enabled = True
                         task.run()
@@ -105,15 +107,14 @@ def check(host, archive):
                         task._enabled = False
                         task.executor.onetime_tasks.append(task)
                     assert "自检通过" in task.info["本轮结果"], task.info
-                    task.config["运行到"] = mod.FULL
+                    task._mode_override = None
                     routine.set_item_enabled(key, True)
                     reordered = routine.normalize_items()
                     reordered.insert(0, reordered.pop())
                     routine.set_items(reordered)
                     daily_config = routine.daily_task_config(key, task)
-                    daily_config["运行到"] = mod.PREFLIGHT
                     daily_config["编队"] = "第 3 队"
-                    assert task.config["运行到"] == mod.FULL
+                    assert task.config["编队"] == "当前队伍"
                     task.executor.onetime_tasks.remove(routine)
                     routine.ensure_main = Mock()
                     try:
@@ -123,7 +124,7 @@ def check(host, archive):
                         routine._enabled = False
                         task.executor.onetime_tasks.append(routine)
                     assert routine.task_status[key].name == "SUCCESS"
-                    assert task.config["运行到"] == mod.FULL
+                    assert Options.parse(task.config).mode == mod.FULL
                 assert "自检通过" in task.info["本轮结果"], task.info
                 assert len(list(Path(tmp).rglob("report.json"))) == 2
                 if os.environ.get("PATROL_TEST_EDGE") == "1":
@@ -139,7 +140,6 @@ def check(host, archive):
                 routine.on_create()
                 task.on_create()
                 assert routine.normalize_items()[0] == {"id": key, "enabled": True}
-                assert routine.daily_task_config(key, task)["运行到"] == mod.PREFLIGHT
                 assert routine.daily_task_config(key, task)["编队"] == "第 3 队"
                 assert routine.task_for_id(key) is task
                 print("DAILY PASS", "default full, initially disabled, order, settings, execution, reload")

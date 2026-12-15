@@ -64,7 +64,7 @@ async def check_cloud(task):
                     patch.object(task, "bring_to_front", side_effect=AssertionError("native focus")),
                     patch.object(executor.device_manager, "interaction", channel),
                 ):
-                    task.config["运行到"] = options.PREFLIGHT
+                    task._mode_override = options.PREFLIGHT
                     task._enabled = True
                     try:
                         assert task.run()
@@ -75,7 +75,7 @@ async def check_cloud(task):
                         asyncio.run(exercise(game))
                     finally:
                         task._enabled = False
-                        task.config["运行到"] = options.FULL
+                        task._mode_override = None
 
             executor.onetime_tasks.remove(task)
             try:
