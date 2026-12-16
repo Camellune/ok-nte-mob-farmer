@@ -46,8 +46,8 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
 
         try:
             self._daily = register(self)
-        except Exception as error:
-            self.log_warning(f"本版 OK-NTE 没有可用的日常任务扩展入口，可从一次性任务启动。{error}")
+        except Exception:
+            self._daily = None
 
     def run(self):
         super().run()
@@ -58,6 +58,13 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         from .patrol.report import Run
         from .patrol.run import run_guarded
 
+        if self._daily is None:
+            from .patrol.daily import register
+
+            try:
+                self._daily = register(self)
+            except Exception:
+                pass
         routine = self._daily.routine if self._daily else None
         daily = getattr(routine, "_active_routine_task", None) is self
         owner = routine if daily else self
@@ -122,6 +129,13 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         unload()
         super().on_destroy()
 
+
+try:
+    from .patrol.daily import register_entry
+
+    register_entry(PolicePatrolTask)
+except Exception:
+    pass
 
 try:
     from .patrol.group_lock import inline_task_tab

@@ -1,14 +1,52 @@
-"""Optional integration with the in-memory daily task list of OK-NTE 1.5.20.
-
-The host initializes and normalizes its fixed list before importing plugins.
-Persist our row separately, including its order, without changing host source files.
-"""
-
+# 日常任务注册模块
 from copy import deepcopy
 from importlib import import_module
 
 ROW = "nte_police_patrol"
 _BINDING = "_nte_police_patrol_binding"
+HOST_MODULE = "src.tasks.daily.DailyRoutineTask"
+
+
+def _warn(message):
+    try:
+        from ok import logger
+
+        logger.warning(message)
+    except Exception:
+        print(message)
+
+
+def register_entry(task_class, module=None):
+    try:
+        host = module or import_module(HOST_MODULE)
+        entries = getattr(host, "DAILY_ROUTINE_ENTRIES", None)
+        if not isinstance(entries, tuple):
+            return None
+        for entry in entries:
+            if getattr(entry, "task_id", None) == ROW:
+                return entry
+        entry = host.DailyRoutineEntry(ROW, task_class, enabled_by_default=False)
+        host.DAILY_ROUTINE_ENTRIES = (*entries, entry)
+        _refresh_existing_instance()
+        return entry
+    except Exception as error:
+        _warn(f"注册日常任务条目失败(不影响独立任务): {error}")
+        return None
+
+
+def _refresh_existing_instance():
+    try:
+        from ok import og
+
+        executor = getattr(getattr(og, "task_manager", None), "task_executor", None)
+        if executor is None:
+            return
+        for task in executor.get_all_tasks():
+            if type(task).__name__ == "DailyRoutineTask":
+                task.normalize_items()
+                return
+    except Exception:
+        pass
 
 
 class Registration:
@@ -18,7 +56,9 @@ class Registration:
         self.module = module
         self.routine = routine
         self.tasks = [task]
-        self.entry = module.DailyRoutineEntry(ROW, type(task), enabled_by_default=False)
+        self.entry = register_entry(type(task), module)
+        if self.entry is None:
+            raise ValueError("日常任务条目未注册")
         self.store = Config("PolicePatrolDaily", {"row": {}, "settings": {}})
         self.listeners = []
         self.items_key = routine.CONF_ITEMS
@@ -29,16 +69,12 @@ class Registration:
         settings = self.store.get("settings", {})
         if not isinstance(existing, list) or not all(isinstance(item, dict) for item in existing):
             raise ValueError("日常任务列表格式不兼容")
-        if any(e.task_id == ROW for e in module.DAILY_ROUTINE_ENTRIES):
-            raise ValueError("已存在同名日常任务")
         if not all(
             isinstance(c, dict) and callable(getattr(c, "save_file", None))
             for c in (self.items, self.settings)
         ):
             raise ValueError("日常任务配置接口不兼容")
-        module.DAILY_ROUTINE_ENTRIES = (*module.DAILY_ROUTINE_ENTRIES, self.entry)
         try:
-            # Only hydrate this entry in memory. Ordinary edits go through the host Config APIs.
             items = [it for it in existing if it.get("id") != ROW]
             position = saved.get("index", len(items))
             if type(position) is not int or position < 0:
@@ -75,7 +111,6 @@ class Registration:
         return False
 
     def _observe(self, config, save_own):
-        # Instance scoped: leave other Config objects and other tasks untouched.
         previous = config.save_file
 
         def save():
@@ -116,14 +151,13 @@ class Registration:
 
 
 def register(task):
-    module = import_module("src.tasks.daily.DailyRoutineTask")
+    module = import_module(HOST_MODULE)
     routine = task.get_task_by_class(module.DailyRoutineTask)
     if routine is None or not isinstance(module.DAILY_ROUTINE_ENTRIES, tuple):
         return None
     existing = getattr(routine, _BINDING, None)
     if existing is not None:
-        # During a hot reload the old task and candidate briefly coexist. The
-        # executor resolves their class by module/qualname, independent of object id.
-        existing.tasks.append(task)
+        if task not in existing.tasks:
+            existing.tasks.append(task)
         return existing
     return Registration(module, routine, task)

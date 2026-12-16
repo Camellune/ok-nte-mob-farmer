@@ -55,7 +55,7 @@ sys.modules.update(
     {"ok": ok, "ok.util": util, "ok.util.config": config_mod, "ok.util.file": file_mod}
 )
 
-from plugin.patrol.daily import ROW, Registration
+from plugin.patrol.daily import ROW, Registration, register_entry
 
 
 class DailyRegistrationTests(unittest.TestCase):
@@ -111,6 +111,34 @@ class DailyRegistrationTests(unittest.TestCase):
             row = registration.store.get("row", {})
             self.assertEqual(row, {"index": 1})
             self.assertNotIn("enabled", row)
+        finally:
+            registration.close()
+
+    def test_entry_registers_without_routine_instance(self):
+        task_class = type("PolicePatrolTask", (), {})
+        entry = register_entry(task_class, module=self.module)
+        self.assertIsNotNone(entry)
+        ids = [e.task_id for e in self.module.DAILY_ROUTINE_ENTRIES]
+        self.assertIn(ROW, ids)
+        self.assertIs(self.module.DAILY_ROUTINE_ENTRIES[ids.index(ROW)].task_class, task_class)
+
+    def test_entry_registration_is_idempotent(self):
+        task_class = type("PolicePatrolTask", (), {})
+        first = register_entry(task_class, module=self.module)
+        second = register_entry(object, module=self.module)
+        self.assertIs(first, second)
+        self.assertEqual(
+            len([e for e in self.module.DAILY_ROUTINE_ENTRIES if e.task_id == ROW]), 1
+        )
+
+    def test_registration_reuses_preregistered_entry(self):
+        task_class = type("PolicePatrolTask", (), {})
+        entry = register_entry(task_class, module=self.module)
+        registration = Registration(self.module, self.routine, self.task)
+        try:
+            self.assertIs(registration.entry, entry)
+            self.assertIsNotNone(self.registered_item())
+            self.assertEqual(len(self.module.DAILY_ROUTINE_ENTRIES), 1)
         finally:
             registration.close()
 
