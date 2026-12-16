@@ -290,7 +290,7 @@ async def close_party(game, *, wait=True):
         if await game.map_ready():
             return
         if panel_state(frame) is None:
-            if await game.find("环期赏令", (0.7, 0.2, 0.28, 0.5), score=0.87):
+            if await game.phone_menu_open():
                 await game.press("Escape", settle=0.55)
             else:
                 await asyncio.sleep(0.45)

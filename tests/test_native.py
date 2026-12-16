@@ -12,6 +12,7 @@ import pytest
 from plugin.patrol import native, run
 from plugin.patrol.errors import Stopped, TaskError
 from plugin.patrol.modules.overworld_v2 import detention
+from plugin.patrol.modules.overworld_v2.vision import phone_menu_visible
 from plugin.patrol.options import DIRECT, FULL, HERE, Options
 from plugin.patrol.report import Run
 
@@ -275,3 +276,77 @@ async def test_total_budget_checked_before_modal_confirmation(tmp_path):
         await detention._confirm_fine_modal(game)
     assert game.detention_fine_limit == 200 and game.ctx.data["fines"] == [800]
     game.task.click.assert_not_called()
+
+
+def menu_hit(text, score=0.9):
+    return SimpleNamespace(text=text, score=score)
+
+
+@pytest.mark.parametrize(
+    ("texts", "expected"),
+    [
+        ([menu_hit("商城"), menu_hit("活动"), menu_hit("都市大亨"), menu_hit("公告"), menu_hit("呗果"), menu_hit("时间系统"), menu_hit("集市")], True),
+        ([menu_hit("公告"), menu_hit("集市")], True),
+        ([menu_hit("时间系统")], False),
+        ([menu_hit("环期赏令", 0.9)], True),
+        ([menu_hit("环期赏令", 0.5), menu_hit("公告", 0.5)], False),
+        ([menu_hit("警戒"), menu_hit("通缉")], False),
+    ],
+)
+def test_phone_menu_detection_uses_stable_menu_labels(texts, expected):
+    assert phone_menu_visible(texts) is expected
+
+
+async def test_phone_detects_open_menu_without_sending_input(tmp_path):
+    game, _ = game_stub(tmp_path)
+    game.task.executor.next_frame.return_value = np.zeros((1080, 1920, 3), np.uint8)
+    game.task.ocr.return_value = [
+        SimpleNamespace(x=0, y=0, width=10, height=10, name="时间系统", confidence=0.92),
+        SimpleNamespace(x=0, y=0, width=10, height=10, name="公告", confidence=0.91),
+    ]
+    game.press = AsyncMock()
+    await game.phone()
+    game.press.assert_not_awaited()
+
+
+async def test_phone_opens_with_escape_and_waits_for_menu(tmp_path):
+    game, _ = game_stub(tmp_path)
+    game.ensure_map = AsyncMock()
+    game.press = AsyncMock()
+    game.phone_menu_open = AsyncMock(side_effect=[False, False, True])
+    await game.phone()
+    game.ensure_map.assert_awaited_once()
+    game.press.assert_awaited_once_with("Escape")
+
+
+async def test_phone_reports_unknown_page(tmp_path, monkeypatch):
+    game, _ = game_stub(tmp_path)
+    game.ensure_map = AsyncMock()
+    game.press = AsyncMock()
+    game.phone_menu_open = AsyncMock(return_value=False)
+    monkeypatch.setattr(native, "time", SimpleNamespace(monotonic=iter([0.0, 99.0]).__next__))
+    with pytest.raises(TaskError, match="未识别到手机主菜单"):
+        await game.phone()
+    assert game.press.await_args_list[-1].args == ("Escape",)
+
+
+async def test_dismiss_overlays_closes_clock_page(tmp_path):
+    game, _ = game_stub(tmp_path)
+    game.task.executor.next_frame.return_value = np.zeros((1080, 1920, 3), np.uint8)
+    game.task.ocr.return_value = [
+        SimpleNamespace(x=0, y=0, width=10, height=10, name="时间系统", confidence=0.9),
+    ]
+    game.press = AsyncMock()
+    assert await game.dismiss_overlays() is True
+    game.press.assert_awaited_once_with("Escape", settle=0.5)
+
+
+async def test_wait_map_dismisses_phone_menu(tmp_path):
+    game, _ = game_stub(tmp_path)
+    game.task.executor.next_frame.return_value = np.zeros((1080, 1920, 3), np.uint8)
+    game.task.ocr.return_value = []
+    game.press = AsyncMock()
+    game.phone_menu_open = AsyncMock(return_value=True)
+    game.map_ready = AsyncMock(side_effect=[False, True])
+    await game.wait_map(timeout=2)
+    game.press.assert_awaited_once_with("Escape", settle=0.5)

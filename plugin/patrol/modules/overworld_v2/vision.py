@@ -17,6 +17,7 @@ from ...detector import infer_vehicles
 from .routes import GATE
 
 PHONE_MENU_ROI: Region = (0.68, 0.20, 0.30, 0.65)
+PHONE_MENU_LABELS = ("时间系统", "都市大亨", "呗果", "集市", "公告", "羁遇", "探索指南")
 TIME_TITLE_ROI: Region = (0.02, 0.01, 0.22, 0.10)
 TIME_DIAL_OCR_ROI: Region = (0.38, 0.34, 0.24, 0.18)
 TIME_CONFIRM_ROI: Region = (0.76, 0.84, 0.22, 0.13)
@@ -166,6 +167,23 @@ def parse_time_display(hits: Sequence[TextHit]) -> tuple[int, int] | None:
     # When `from > to` is displayed, the rightmost timestamp is the selected target time.
     _, hh, mm = matches[-1]
     return (hh, mm)
+
+
+def phone_menu_visible(hits: Sequence[TextHit]) -> bool:
+    if any(
+        "环期赏令" in normalized_text(h.text) and h.score >= 0.87
+        for h in hits
+    ):
+        return True
+    matched = {
+        label
+        for label in PHONE_MENU_LABELS
+        if any(
+            label in normalized_text(h.text) and h.score >= 0.60
+            for h in hits
+        )
+    }
+    return len(matched) >= 2
 
 
 _WANTED_BADGE_TEMPLATE: np.ndarray | None = None

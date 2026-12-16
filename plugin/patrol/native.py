@@ -22,6 +22,7 @@ from .modules.overworld.overworld_navigation import (
     phone_gate,
 )
 from .modules.overworld.overworld_patrol import arrow
+from .modules.overworld_v2.vision import PHONE_MENU_ROI, TIME_TITLE_ROI, phone_menu_visible
 from .options import AUTO
 
 
@@ -353,6 +354,9 @@ class NativeGame:
             frame.regions[region] = hits
         return frame.regions[region]
 
+    async def phone_menu_open(self, *, fresh=False):
+        return phone_menu_visible(await self.texts(PHONE_MENU_ROI, fresh=fresh))
+
     async def read_pickups(self, crop):
         boxes = await asyncio.to_thread(self._ocr, crop)
         return {
@@ -464,6 +468,9 @@ class NativeGame:
         if panel_state(frame) is not None:
             await close_party(self, wait=False)
             return True
+        if await self.find("时间系统", TIME_TITLE_ROI, contains=True):
+            await self.press("Escape", settle=0.5)
+            return True
         if await self._map_open():
             from .common.map_icons import cancel_pin_editor
 
@@ -474,7 +481,7 @@ class NativeGame:
                     break
                 await self.press("Escape", settle=0.55)
             return True
-        if await self.find("环期赏令", (0.7, 0.2, 0.28, 0.5), score=0.87):
+        if await self.phone_menu_open():
             await self.press("Escape", settle=0.5)
             return True
         return False
@@ -502,12 +509,16 @@ class NativeGame:
         await self.wait_map(timeout=6)
 
     async def phone(self):
-        region = (0.7, 0.2, 0.28, 0.5)
-        if await self.find("环期赏令", region, fresh=True):
+        if await self.phone_menu_open(fresh=True):
             return
         await self.ensure_map()
         await self.press("Escape")
-        await self.wait_text("环期赏令", region, timeout=7)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if await self.phone_menu_open(fresh=True):
+                return
+            await asyncio.sleep(0.2)
+        raise TaskError("game_page_not_recognized", "未识别到手机主菜单")
 
     async def dismiss_reward(self, *, fresh=True):
         if await self.find(
