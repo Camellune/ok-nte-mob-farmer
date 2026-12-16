@@ -20,6 +20,12 @@ BIKE_PRIORITY = (
     "vehicle_novis_st950",
     "vehicle_rover_a1",
 )
+BIKE_NAMES = {
+    "vehicle_draco": "Draco",
+    "vehicle_blizzard_v4": "Blizzard-V4",
+    "vehicle_novis_st950": "Novis ST-X 950",
+    "vehicle_rover_a1": "Rover A1",
+}
 _cached = {}
 
 
@@ -46,9 +52,19 @@ def _match(pixels, name, region):
     return float(score), (x0 + left + tpl.shape[1] / 2, y0 + top + tpl.shape[0] / 2)
 
 
-def summoned_bike(pixels):
+def current_bike(pixels):
+    best_name = None
+    best_score = 0.0
+    for name in BIKE_PRIORITY:
+        score, _ = _match(pixels, name, SUMMON_REGION)
+        if score > best_score:
+            best_name, best_score = name, score
+    if best_score >= MATCH_SCORE:
+        return best_name, best_score
     score, _ = _match(pixels, "vehicle_summoned_bike", SUMMON_REGION)
-    return score if score >= MATCH_SCORE else 0.0
+    if score >= MATCH_SCORE:
+        return None, score
+    return None, 0.0
 
 
 def slot_bikes(pixels):
@@ -64,10 +80,11 @@ def slot_bikes(pixels):
 
 async def ensure_summon_bike(game):
     frame = await game.frame(fresh=True)
-    if summoned_bike(frame.pixels):
+    name, score = current_bike(frame.pixels)
+    if score:
         await game.press("t")
-        game.ctx.log("当前钥匙为智能驾驶摩托，直接呼唤")
-        return {"mode": "current", "slot": None}
+        game.ctx.log(f"召唤了 {BIKE_NAMES.get(name, '当前钥匙摩托')}")
+        return {"mode": "current", "slot": None, "template": name, "score": round(score, 3)}
     await game.input.hold("t", 0.9)
     await asyncio.sleep(0.35)
     frame = await game.frame(fresh=True)
@@ -83,5 +100,5 @@ async def ensure_summon_bike(game):
     await game.press(str(slot), settle=0.5)
     await asyncio.sleep(1.0)
     await game.press("t")
-    game.ctx.log(f"快捷钥匙链第 {slot} 格选中指定摩托，已呼唤")
+    game.ctx.log(f"召唤了 {BIKE_NAMES.get(name, name)}")
     return {"mode": "selected", "slot": slot, "template": name, "score": round(score, 3)}

@@ -4,15 +4,15 @@
 
 适用于 Windows 版 [OK-NTE](https://github.com/BnanZ0/ok-nte) 的《异环》巡场插件。支持本机端游和 OK-NTE 内置云游戏。默认从废弃演训场南侧电话亭出发，完成取车、南门定位、营内 17 段巡场、中央停车和角色教学消星，每次启动运行一轮。
 
-**[下载 v0.3.10 安装包](https://github.com/Camellune/ok-nte-mob-farmer/releases/download/v0.3.10/nte_police_patrol_v0.3.10.okscript)** · [发行页与校验文件](https://github.com/Camellune/ok-nte-mob-farmer/releases/tag/v0.3.10) · [模型来源与许可](plugin/NOTICE.md) · [上游原仓库](https://github.com/alphaply/ok-nte-police-patrol)
+**[下载 v0.3.8 安装包](https://github.com/Camellune/ok-nte-mob-farmer/releases/download/v0.3.8/nte_police_patrol_v0.3.8.okscript)** · [发行页与校验文件](https://github.com/Camellune/ok-nte-mob-farmer/releases/tag/v0.3.8) · [模型来源与许可](plugin/NOTICE.md) · [上游原仓库](https://github.com/alphaply/ok-nte-police-patrol)
 
 ## 升级与安装
 
-已通过 GitHub 安装的用户，在「插件」找到「异环 · 自动废弃演训场」，点击「检查更新」。确认更新后完全退出并重新启动 OK-NTE，核对插件版本为 `0.3.10`。已装旧名「锄大地 v2 · 警车巡场」的用户需从新仓库重新安装一次，已有设置不会自动带过来。首次安装默认执行「完整巡场并消星」，如旧版曾保存其他阶段，仍会按原选择运行。
+已通过 GitHub 安装的用户，在「插件」找到「异环 · 自动废弃演训场」，点击「检查更新」。确认更新后完全退出并重新启动 OK-NTE，核对插件版本为 `0.3.8`。已装旧名「锄大地 v2 · 警车巡场」的用户需从新仓库重新安装一次，已有设置不会自动带过来。首次安装默认执行「完整巡场并消星」，如旧版曾保存其他阶段，仍会按原选择运行。
 
 任选一种方式即可。安装前请确认你信任插件源码和发布者。[ok-script 插件说明](https://ok-script.com/docs/plugins/)
 
-- **从本地安装**　打开 OK-NTE 的「插件 → 从 ZIP 添加」，直接选择 `nte_police_patrol_v0.3.10.okscript`。保留原扩展名，无需解压。GitHub 自动生成的 Source code 压缩包只供阅读源码。
+- **从本地安装**　打开 OK-NTE 的「插件 → 从 ZIP 添加」，直接选择 `nte_police_patrol_v0.3.8.okscript`。保留原扩展名，无需解压。GitHub 自动生成的 Source code 压缩包只供阅读源码。
 - **从 GitHub 安装**　在「插件 → 从 GitHub 添加」输入 `Camellune/ok-nte-mob-farmer`，按界面提示安装。后续可以通过插件页检查更新。若要从上游原仓库安装，输入 `alphaply/ok-nte-police-patrol`（上游版本为 0.2.1，不含本库修复）。
 
 在一次性任务列表找到「异环 · 自动废弃演训场」，点击设置。安装包已含模型和界面图，直接使用宿主的 OpenVINO、OpenCV 和 OCR。无需另装 Python、下载权重、启动云端服务或修改 OK-NTE 源码。
@@ -84,10 +84,8 @@ uv pip install -r ..\ok-nte\requirements.txt pytest pytest-asyncio ruff
 
 ## 移植版更新记录
 
-- **v0.3.10**：手机主菜单改为按「时间系统」「都市大亨」「公告」「集市」等固定菜单项识别，不再依赖会随手机装扮变化的「环期赏令」字样；返回大世界的等待同时识别并关闭时间系统与手机菜单，失败重试不会再卡在「未确认返回大世界」。
-- **v0.3.9**：端游最小化、被遮挡或失去焦点时改为松键等待窗口恢复后继续本轮，不再直接结束；日常任务里失败只记本项失败并返回，让整轮正常收尾、触发「任务完成后关闭游戏和 OK-NTE」，不再以停止异常中断整轮导致原地挂机；日常报告会附上失败原因；超时和截图失效也按失败处理。
-- **v0.3.8**：残虹隐身改为自动读取队内 1–4 号位找出残虹，不再依赖「出场角色」设置；日常注册不再用本地空设置覆盖宿主日常任务配置。
-- **v0.3.7**：日常条目注册的 `enabled_by_default` 改为 `True`；`Registration._saved_enabled()` 在宿主配置与磁盘都找不到警车行时回退为启用。
+- **v0.3.8**：适配宿主 v1.5.24 的日常配置规范化时机修复。插件加载时不再主动触发 `normalize_items`，日常条目只补充到宿主任务表，规范化交给宿主在界面刷新或执行时统一进行，避免插件先于其他插件加载时提前清掉它们尚未注册的日常条目。
+- **v0.3.7**：手机主菜单改用 OCR「猎人等级」和「鉴别等级」两行识别，不再依赖会随版本下架的「环期赏令」；返回大世界时同时识别并关闭时间系统页与手机主菜单；召唤载具日志改为显示具体型号；残虹隐身自动读取队内 1–4 号位找出残虹，不再依赖「出场角色」设置；端游失去焦点时松键等待恢复后继续，日常任务失败只记本项并返回，让整轮正常收尾并触发「任务完成后关闭游戏和 OK-NTE」；日常条目注册默认启用，且不再覆盖宿主日常设置。
 - **v0.3.6**：日常条目注册改为挂在宿主 `normalize_items` 的前置钩子上，每次规范化前补齐条目，不再依赖插件与宿主的加载顺序；`Registration.close()` 不再从宿主配置删除警车条目行；注册失败改为输出 `[PolicePatrol]` 日志，不再静默吞掉。
 - **v0.3.5**：修「在 MAS 里勾了演训场却不立案、空跑、勾选被洗掉」。日常条目改为插件加载时注册，不再依赖宿主日常任务实例先创建；运行期补绑定，日常入口判定照常生效。
 - **v0.3.4**：修日常里「勾了演训场却被关掉」。开关改为以宿主日常配置为准，MAS 下发的开/关不再被插件自己的 `PolicePatrolDaily.json` 反向覆盖；该文件只保留条目位置和子项设置。

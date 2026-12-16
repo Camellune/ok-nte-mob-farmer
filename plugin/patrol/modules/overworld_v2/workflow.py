@@ -299,8 +299,7 @@ async def stage_prepare(game, *, settings) -> dict:
     )
     await _log(
         game,
-        f"第 {party['slot']} 队 · 操控 {slot} 号{actor} · {canhong} · "
-        + ("隐身取车" if selection["stealth"] else "直接取车"),
+        f"第 {party['slot']} 队 · 操控 {slot} 号{actor} · {canhong}",
     )
     await select_pickup_member(game)
     result = {

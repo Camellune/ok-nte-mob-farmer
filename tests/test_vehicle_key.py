@@ -38,17 +38,37 @@ def _blank(w=1920, h=1080):
     return np.zeros((h, w, 3), dtype=np.uint8)
 
 
-def test_summoned_bike_detected():
+def _place(tpl_name):
     frame = _blank()
-    tpl = cv2.imread(str(ASSETS / "vehicle_summoned_bike.png"))
+    tpl = cv2.imread(str(ASSETS / f"{tpl_name}.png"))
     x = round(vk.SUMMON_REGION[0] * frame.shape[1]) + 5
     y = round(vk.SUMMON_REGION[1] * frame.shape[0]) + 5
     frame[y : y + tpl.shape[0], x : x + tpl.shape[1]] = tpl
-    assert vk.summoned_bike(frame) >= vk.MATCH_SCORE
+    return frame
 
 
-def test_summoned_bike_absent():
-    assert vk.summoned_bike(_blank()) == 0.0
+@pytest.mark.parametrize(
+    ("tpl_name", "expected"),
+    [
+        ("vehicle_novis_st950", "vehicle_novis_st950"),
+        ("vehicle_rover_a1", "vehicle_rover_a1"),
+    ],
+)
+def test_current_bike_detects_model(tpl_name, expected):
+    frame = _place(tpl_name)
+    name, score = vk.current_bike(frame)
+    assert name == expected
+    assert score >= vk.MATCH_SCORE
+
+
+def test_current_bike_generic_motor_fallback():
+    name, score = vk.current_bike(_place("vehicle_summoned_bike"))
+    assert name is None
+    assert score >= vk.MATCH_SCORE
+
+
+def test_current_bike_absent():
+    assert vk.current_bike(_blank()) == (None, 0.0)
 
 
 def test_slot_mapping():
@@ -72,11 +92,35 @@ async def test_ensure_current_bike_presses_t(monkeypatch):
         frame=_async_frame(_blank()),
         press=_async_press(calls),
     )
-    monkeypatch.setattr(vk, "summoned_bike", lambda pixels: 0.95)
+    monkeypatch.setattr(vk, "current_bike", lambda pixels: ("vehicle_novis_st950", 0.95))
 
     result = await vk.ensure_summon_bike(game)
     assert result["mode"] == "current"
+    assert result["template"] == "vehicle_novis_st950"
     assert ("press", "t") in calls
+    assert ("log", "召唤了 Novis ST-X 950") in calls
+    assert ("log", "召唤了 当前钥匙摩托") not in calls
+
+
+@pytest.mark.asyncio
+async def test_ensure_current_unknown_model_logs_generic(monkeypatch):
+    calls = []
+
+    class Ctx:
+        def log(self, msg):
+            calls.append(("log", msg))
+
+    game = SimpleNamespace(
+        ctx=Ctx(),
+        frame=_async_frame(_blank()),
+        press=_async_press(calls),
+    )
+    monkeypatch.setattr(vk, "current_bike", lambda pixels: (None, 0.95))
+
+    result = await vk.ensure_summon_bike(game)
+    assert result["mode"] == "current"
+    assert result["template"] is None
+    assert ("log", "召唤了 当前钥匙摩托") in calls
 
 
 @pytest.mark.asyncio
@@ -91,7 +135,7 @@ async def test_ensure_missing_bike_raises(monkeypatch):
         input=Input(),
         capture_evidence=_async_evidence(),
     )
-    monkeypatch.setattr(vk, "summoned_bike", lambda pixels: 0.0)
+    monkeypatch.setattr(vk, "current_bike", lambda pixels: (None, 0.0))
     monkeypatch.setattr(vk, "slot_bikes", lambda pixels: [])
 
     with pytest.raises(TaskError) as exc:
@@ -118,3 +162,32 @@ def _async_evidence():
         return None
 
     return evidence
+
+
+@pytest.mark.asyncio
+async def test_ensure_selected_bike_logs_model(monkeypatch):
+    calls = []
+
+    class Input:
+        async def hold(self, key, seconds):
+            pass
+
+    class Ctx:
+        def log(self, msg):
+            calls.append(("log", msg))
+
+    async def press(key, *, settle=0.8):
+        calls.append(("press", key))
+
+    game = SimpleNamespace(
+        ctx=Ctx(),
+        frame=_async_frame(_blank()),
+        input=Input(),
+        press=press,
+    )
+    monkeypatch.setattr(vk, "current_bike", lambda pixels: (None, 0.0))
+    monkeypatch.setattr(vk, "slot_bikes", lambda pixels: [("vehicle_novis_st950", 2, 0.9)])
+
+    result = await vk.ensure_summon_bike(game)
+    assert result["template"] == "vehicle_novis_st950"
+    assert ("log", "召唤了 Novis ST-X 950") in calls

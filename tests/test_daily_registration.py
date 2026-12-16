@@ -151,6 +151,24 @@ class DailyRegistrationTests(unittest.TestCase):
             len([e for e in self.module.DAILY_ROUTINE_ENTRIES if e.task_id == ROW]), 1
         )
 
+    def test_entry_registration_defers_normalization_to_host(self):
+        calls = []
+
+        class DailyRoutineTask:
+            def normalize_items(self):
+                calls.append(1)
+
+        executor = types.SimpleNamespace(get_all_tasks=lambda: [DailyRoutineTask()])
+        ok.og = types.SimpleNamespace(
+            task_manager=types.SimpleNamespace(task_executor=executor)
+        )
+        try:
+            task_class = type("PolicePatrolTask", (), {})
+            register_entry(task_class, module=self.module)
+            self.assertEqual(calls, [])
+        finally:
+            del ok.og
+
     def test_registration_reuses_preregistered_entry(self):
         task_class = type("PolicePatrolTask", (), {})
         entry = register_entry(task_class, module=self.module)

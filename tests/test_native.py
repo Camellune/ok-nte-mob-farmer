@@ -285,15 +285,24 @@ def menu_hit(text, score=0.9):
 @pytest.mark.parametrize(
     ("texts", "expected"),
     [
-        ([menu_hit("商城"), menu_hit("活动"), menu_hit("都市大亨"), menu_hit("公告"), menu_hit("呗果"), menu_hit("时间系统"), menu_hit("集市")], True),
-        ([menu_hit("公告"), menu_hit("集市")], True),
-        ([menu_hit("时间系统")], False),
-        ([menu_hit("环期赏令", 0.9)], True),
-        ([menu_hit("环期赏令", 0.5), menu_hit("公告", 0.5)], False),
+        ([menu_hit("猎人等级 51"), menu_hit("鉴别等级 6")], True),
+        ([menu_hit("猎人等级51"), menu_hit("鉴别等级")], True),
+        ([menu_hit("猎人等级 51 鉴别等级 6")], True),
+        ([menu_hit("猎人等级 51")], False),
+        ([menu_hit("鉴别等级 6")], False),
+        ([menu_hit("猎人等级 51"), menu_hit("等级 6")], False),
+        ([menu_hit("鉴别等级 6"), menu_hit("等级 51")], False),
+        ([menu_hit("猎人等级 51"), menu_hit("鉴别")], False),
+        ([menu_hit("猎人"), menu_hit("鉴别等级 6")], False),
+        ([menu_hit("猎人等级"), menu_hit("鉴别等级")], True),
+        ([menu_hit("等级 51"), menu_hit("等级 6")], False),
+        ([menu_hit("猎人等级 51", 0.5), menu_hit("鉴别等级 6", 0.5)], False),
+        ([menu_hit("商城"), menu_hit("活动"), menu_hit("时间系统")], False),
+        ([menu_hit("环期赏令", 0.9)], False),
         ([menu_hit("警戒"), menu_hit("通缉")], False),
     ],
 )
-def test_phone_menu_detection_uses_stable_menu_labels(texts, expected):
+def test_phone_menu_detection_uses_level_rows(texts, expected):
     assert phone_menu_visible(texts) is expected
 
 
@@ -301,8 +310,8 @@ async def test_phone_detects_open_menu_without_sending_input(tmp_path):
     game, _ = game_stub(tmp_path)
     game.task.executor.next_frame.return_value = np.zeros((1080, 1920, 3), np.uint8)
     game.task.ocr.return_value = [
-        SimpleNamespace(x=0, y=0, width=10, height=10, name="时间系统", confidence=0.92),
-        SimpleNamespace(x=0, y=0, width=10, height=10, name="公告", confidence=0.91),
+        SimpleNamespace(x=0, y=0, width=10, height=10, name="猎人等级 51", confidence=0.92),
+        SimpleNamespace(x=0, y=0, width=10, height=10, name="鉴别等级 6", confidence=0.91),
     ]
     game.press = AsyncMock()
     await game.phone()

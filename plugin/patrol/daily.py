@@ -68,26 +68,10 @@ def register_entry(task_class, module=None):
         if entry is None:
             _warn("注册日常任务条目失败: 找不到宿主日常模块或任务类")
             return None
-        _refresh_existing_instance()
         return entry
     except Exception as error:
         _warn(f"注册日常任务条目失败(不影响独立任务): {error}")
         return None
-
-
-def _refresh_existing_instance():
-    try:
-        from ok import og
-
-        executor = getattr(getattr(og, "task_manager", None), "task_executor", None)
-        if executor is None:
-            return
-        for task in executor.get_all_tasks():
-            if type(task).__name__ == "DailyRoutineTask":
-                task.normalize_items()
-                return
-    except Exception:
-        pass
 
 
 class Registration:
