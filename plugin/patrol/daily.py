@@ -43,7 +43,7 @@ class Registration:
             position = saved.get("index", len(items))
             if type(position) is not int or position < 0:
                 position = len(items)
-            items.insert(position, {"id": ROW, "enabled": saved.get("enabled") is True})
+            items.insert(position, {"id": ROW, "enabled": self._saved_enabled(existing)})
             dict.__setitem__(self.items, self.items_key, items)
             dict.__setitem__(self.settings, ROW, deepcopy(settings))
             self._observe(self.items, self._save_row)
@@ -52,6 +52,27 @@ class Registration:
         except Exception:
             self.close()
             raise
+
+    def _saved_enabled(self, existing):
+        for item in existing:
+            if isinstance(item, dict) and item.get("id") == ROW:
+                return item.get("enabled") is True
+        config_file = getattr(self.items, "config_file", None)
+        if not config_file:
+            return False
+        try:
+            from ok.util.file import read_json_file
+
+            raw = read_json_file(config_file) or {}
+        except Exception:
+            return False
+        raw_items = raw.get(self.items_key)
+        if not isinstance(raw_items, list):
+            return False
+        for item in raw_items:
+            if isinstance(item, dict) and item.get("id") == ROW:
+                return item.get("enabled") is True
+        return False
 
     def _observe(self, config, save_own):
         # Instance scoped: leave other Config objects and other tasks untouched.
@@ -67,7 +88,7 @@ class Registration:
     def _save_row(self):
         for index, item in enumerate(self.items.get(self.items_key, [])):
             if isinstance(item, dict) and item.get("id") == ROW:
-                self.store["row"] = {"enabled": item.get("enabled") is True, "index": index}
+                self.store["row"] = {"index": index}
                 return
 
     def _save_settings(self):
