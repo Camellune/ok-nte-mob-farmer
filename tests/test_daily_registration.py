@@ -34,6 +34,18 @@ class FakeRoutine:
         self.config = FakeConfig("DailyRoutineTask", {self.CONF_ITEMS: items})
         self.routine_task_configs = FakeConfig("DailyRoutineTaskConfigs", settings)
 
+    def normalize_items(self):
+        host = sys.modules[HOST_MODULE]
+        ids = [entry.task_id for entry in host.DAILY_ROUTINE_ENTRIES]
+        dict.__setitem__(
+            self.config,
+            self.CONF_ITEMS,
+            [it for it in self.config[self.CONF_ITEMS] if it.get("id") in ids],
+        )
+
+
+BASE_NORMALIZE = FakeRoutine.normalize_items
+
 
 class FakeModule:
     def __init__(self, entries=()):
@@ -55,7 +67,15 @@ sys.modules.update(
     {"ok": ok, "ok.util": util, "ok.util.config": config_mod, "ok.util.file": file_mod}
 )
 
-from plugin.patrol.daily import ROW, Registration, register_entry
+from plugin.patrol.daily import (
+    _BOOTSTRAP_MARK,
+    HOST_MODULE,
+    ROW,
+    Registration,
+    ensure_entry,
+    install_bootstrap,
+    register_entry,
+)
 
 
 class DailyRegistrationTests(unittest.TestCase):
@@ -141,6 +161,61 @@ class DailyRegistrationTests(unittest.TestCase):
             self.assertEqual(len(self.module.DAILY_ROUTINE_ENTRIES), 1)
         finally:
             registration.close()
+
+    def test_close_keeps_user_row(self):
+        self.routine.config[self.routine.CONF_ITEMS].append({"id": ROW, "enabled": True})
+        registration = Registration(self.module, self.routine, self.task)
+        registration.close()
+        item = self.registered_item()
+        self.assertIsNotNone(item)
+        self.assertTrue(item["enabled"])
+
+
+class BootstrapTests(unittest.TestCase):
+    def setUp(self):
+        STORES.clear()
+        DISK.clear()
+        self.module = types.ModuleType(HOST_MODULE)
+        self.module.DailyRoutineEntry = FakeEntry
+        self.module.DAILY_ROUTINE_ENTRIES = ()
+        self.module.DailyRoutineTask = FakeRoutine
+        sys.modules[HOST_MODULE] = self.module
+        self.task_class = type("PolicePatrolTask", (), {})
+        self.routine = FakeRoutine(
+            [{"id": ROW, "enabled": True}, {"id": "coffee", "enabled": True}], {}
+        )
+
+    def tearDown(self):
+        FakeRoutine.normalize_items = BASE_NORMALIZE
+        if hasattr(FakeRoutine, _BOOTSTRAP_MARK):
+            delattr(FakeRoutine, _BOOTSTRAP_MARK)
+        sys.modules.pop(HOST_MODULE, None)
+
+    def test_entry_survives_late_normalize(self):
+        install_bootstrap(self.task_class)
+        self.module.DAILY_ROUTINE_ENTRIES = ()
+        self.routine.normalize_items()
+        ids = [entry.task_id for entry in self.module.DAILY_ROUTINE_ENTRIES]
+        self.assertIn(ROW, ids)
+        rows = [it for it in self.routine.config[self.routine.CONF_ITEMS] if it.get("id") == ROW]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["enabled"])
+
+    def test_bootstrap_is_idempotent(self):
+        install_bootstrap(self.task_class)
+        first = self.module.DAILY_ROUTINE_ENTRIES
+        install_bootstrap(self.task_class)
+        self.assertIs(self.module.DAILY_ROUTINE_ENTRIES, first)
+        self.assertEqual(len([e for e in first if e.task_id == ROW]), 1)
+
+    def test_ensure_entry_finds_late_loaded_task_class(self):
+        late = types.ModuleType("plugin.police_task")
+        late.PolicePatrolTask = self.task_class
+        sys.modules["plugin.police_task"] = late
+        try:
+            self.assertIsNotNone(ensure_entry(module=self.module))
+        finally:
+            sys.modules.pop("plugin.police_task", None)
 
 
 if __name__ == "__main__":

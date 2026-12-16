@@ -1,32 +1,74 @@
 # 日常任务注册模块
+import sys
 from copy import deepcopy
 from importlib import import_module
 
 ROW = "nte_police_patrol"
 _BINDING = "_nte_police_patrol_binding"
 HOST_MODULE = "src.tasks.daily.DailyRoutineTask"
+_BOOTSTRAP_MARK = "_nte_police_patrol_bootstrap"
 
 
-def _warn(message):
+def _log(message, level="info"):
     try:
         from ok import logger
 
-        logger.warning(message)
+        getattr(logger, level)(message)
     except Exception:
         print(message)
 
 
+def _warn(message):
+    _log(message, "warning")
+
+
+def ensure_entry(task_class=None, module=None):
+    host = module or import_module(HOST_MODULE)
+    entries = getattr(host, "DAILY_ROUTINE_ENTRIES", None)
+    if not isinstance(entries, tuple):
+        return None
+    for entry in entries:
+        if getattr(entry, "task_id", None) == ROW:
+            return entry
+    cls = task_class
+    if cls is None:
+        for loaded in list(sys.modules.values()):
+            if getattr(loaded, "__name__", "").endswith(".police_task") and hasattr(loaded, "PolicePatrolTask"):
+                cls = loaded.PolicePatrolTask
+                break
+    if cls is None:
+        return None
+    entry = host.DailyRoutineEntry(ROW, cls, enabled_by_default=False)
+    host.DAILY_ROUTINE_ENTRIES = (*entries, entry)
+    _log(f"[PolicePatrol] 日常条目已注册: {ROW} -> {cls.__module__}.{cls.__name__}")
+    return entry
+
+
+def install_bootstrap(task_class=None):
+    host = import_module(HOST_MODULE)
+    routine_cls = host.DailyRoutineTask
+    if getattr(routine_cls, _BOOTSTRAP_MARK, False):
+        ensure_entry(task_class, host)
+        return
+    original = routine_cls.normalize_items
+
+    def normalize_items(self, *args, **kwargs):
+        ensure_entry(task_class, host)
+        return original(self, *args, **kwargs)
+
+    normalize_items.__name__ = original.__name__
+    routine_cls.normalize_items = normalize_items
+    setattr(routine_cls, _BOOTSTRAP_MARK, True)
+    ensure_entry(task_class, host)
+    _log("[PolicePatrol] normalize_items 兜底钩子已安装")
+
+
 def register_entry(task_class, module=None):
     try:
-        host = module or import_module(HOST_MODULE)
-        entries = getattr(host, "DAILY_ROUTINE_ENTRIES", None)
-        if not isinstance(entries, tuple):
+        entry = ensure_entry(task_class, module)
+        if entry is None:
+            _warn("注册日常任务条目失败: 找不到宿主日常模块或任务类")
             return None
-        for entry in entries:
-            if getattr(entry, "task_id", None) == ROW:
-                return entry
-        entry = host.DailyRoutineEntry(ROW, task_class, enabled_by_default=False)
-        host.DAILY_ROUTINE_ENTRIES = (*entries, entry)
         _refresh_existing_instance()
         return entry
     except Exception as error:
@@ -65,6 +107,7 @@ class Registration:
         self.items = routine.config
         self.settings = routine.routine_task_configs
         existing = self.items.get(self.items_key, [])
+        _log(f"[PolicePatrol] 配置现有行: {[i for i in existing if isinstance(i, dict) and i.get('id') == ROW]}")
         saved = self.store.get("row", {})
         settings = self.store.get("settings", {})
         if not isinstance(existing, list) or not all(isinstance(item, dict) for item in existing):
@@ -79,7 +122,9 @@ class Registration:
             position = saved.get("index", len(items))
             if type(position) is not int or position < 0:
                 position = len(items)
-            items.insert(position, {"id": ROW, "enabled": self._saved_enabled(existing)})
+            enabled = self._saved_enabled(existing)
+            items.insert(position, {"id": ROW, "enabled": enabled})
+            _log(f"[PolicePatrol] 写回行 enabled={enabled}, index={position}")
             dict.__setitem__(self.items, self.items_key, items)
             dict.__setitem__(self.settings, ROW, deepcopy(settings))
             self._observe(self.items, self._save_row)
@@ -136,6 +181,7 @@ class Registration:
             self.close()
 
     def close(self):
+        _log("[PolicePatrol] 注销日常条目")
         for config, previous, save in self.listeners:
             if config.save_file is save:
                 config.save_file = previous
@@ -143,9 +189,6 @@ class Registration:
         self.module.DAILY_ROUTINE_ENTRIES = tuple(
             e for e in self.module.DAILY_ROUTINE_ENTRIES if e is not self.entry
         )
-        items = self.items.get(self.items_key, [])
-        dict.__setitem__(self.items, self.items_key, [it for it in items if it.get("id") != ROW])
-        dict.pop(self.settings, ROW, None)
         if getattr(self.routine, _BINDING, None) is self:
             delattr(self.routine, _BINDING)
 

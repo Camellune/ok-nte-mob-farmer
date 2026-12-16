@@ -1,4 +1,4 @@
-"""Entry point registered by manifest.json. Heavy work starts in the task thread."""
+# 演训场任务入口模块
 
 import asyncio
 from dataclasses import replace
@@ -46,7 +46,10 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
 
         try:
             self._daily = register(self)
-        except Exception:
+        except Exception as error:
+            from .patrol.daily import _warn
+
+            _warn(f"[PolicePatrol] 日常注册失败，可从一次性任务启动: {error}")
             self._daily = None
 
     def run(self):
@@ -109,8 +112,6 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
             report.finish("failed", detail)
             self.log_error(detail)
             if daily:
-                # Continuing with unrelated daily clicks on a map, in a car or
-                # in detention is unsafe. Leave control with the user on failure.
                 raise TaskDisabledException(detail) from err
             raise
         finally:
@@ -131,11 +132,14 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
 
 
 try:
-    from .patrol.daily import register_entry
+    from .patrol.daily import install_bootstrap, register_entry
 
     register_entry(PolicePatrolTask)
-except Exception:
-    pass
+    install_bootstrap(PolicePatrolTask)
+except Exception as error:
+    from .patrol.daily import _warn
+
+    _warn(f"[PolicePatrol] 模块级日常注册失败: {error}")
 
 try:
     from .patrol.group_lock import inline_task_tab
