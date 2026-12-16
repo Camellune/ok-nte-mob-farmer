@@ -9,4 +9,4 @@ class TaskError(Exception):
 
 
 class Stopped(Exception):
-    """Stop requested, focus lost, or session unavailable. Never run recovery inputs."""
+    """Stop requested or session unavailable. Never run recovery inputs."""

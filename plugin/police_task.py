@@ -26,7 +26,7 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
             "中文界面，16:9，至少 1920×1080，界面缩放和热键用默认值。"
             "先激活南侧电话亭，把支持智能驾驶的摩托车设为 T 当前载具。"
             "选残虹隐身时先在下方指定编队，脚本自动读取 1–4 号位找出残虹；其他角色选直接取车。"
-            "每次固定完整巡场并消星。端游请保持前台，云游戏请保持游戏标签页可见。"
+            "每次固定完整巡场并消星。端游临时切走或最小化时会松键等待切回后继续；云游戏请保持游戏标签页可见。"
         )
         self.default_config.update(DEFAULTS)
         self.config_description.update(DESCRIPTIONS)
@@ -89,18 +89,32 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
                 report.data["device"] = "windows"
                 if not callable(getattr(self.executor.interaction, "move_mouse_relative", None)):
                     raise TaskError("device", "请选择 Windows 异环端游或 OK-NTE 云游戏")
-                if not self.bring_to_front(after_sleep=0.25):
-                    raise Stopped("未能将异环窗口置于前台")
+                front = False
+                for _ in range(3):
+                    if self.bring_to_front(after_sleep=0.25):
+                        front = True
+                        break
+                    self.sleep(0.5)
+                if not front:
+                    raise TaskError("window_not_foreground", "未能将异环窗口置于前台")
             game = NativeGame(self, settings, report, owner=owner, cloud=cloud)
             self._active_input = game.input
             with game.input.active():
                 summary = asyncio.run(run_guarded(game))
             report.finish("success", summary)
             return True
-        except (Stopped, TaskDisabledException) as err:
+        except TaskDisabledException as err:
             report.finish("stopped", str(err) or "任务已停止")
-            raise TaskDisabledException(str(err)) from err
+            raise
         except Exception as err:
+            if isinstance(err, Stopped) and (
+                game is None or not getattr(game.input, "user_stopped", False)
+            ):
+                pass
+            elif isinstance(err, Stopped):
+                detail = str(err) or "任务已停止"
+                report.finish("stopped", detail)
+                raise TaskDisabledException(detail) from err
             if isinstance(err, TaskError):
                 report.data.update(code=err.code, details=err.details)
             else:
@@ -111,8 +125,12 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
             detail = f"{report.data['stage']}中断，{err}"
             report.finish("failed", detail)
             self.log_error(detail)
+            setter = getattr(self, "set_daily_failure_reason", None)
+            if callable(setter):
+                setter(detail)
             if daily:
-                raise TaskDisabledException(detail) from err
+                # 日常任务里失败只让本项记为失败，继续跑完并正常结束，宿主才会执行「任务完成后退出」。
+                return False
             raise
         finally:
             if game:

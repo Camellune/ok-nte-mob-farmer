@@ -28,10 +28,11 @@ from .options import AUTO
 class NativeInput:
     """Track only keys we pressed. Key-up must still work after executor cancellation."""
 
-    def __init__(self, task, *, owner=None, cloud=None):
+    def __init__(self, task, *, owner=None, cloud=None, report=None):
         self.task = task
         self.owner = owner if owner is not None else task
         self.cloud = cloud
+        self.report = report
         self.executor = task.executor
         self.channel = task.executor.interaction
         self.keyboard = cloud if cloud is not None else self.channel
@@ -39,15 +40,19 @@ class NativeInput:
         self.keys = set()
         self.lock = threading.RLock()
         self.reason = None
+        self.user_stopped = False
         self.done = threading.Event()
         self.watch = None
+        self._window_lock = threading.Lock()
+        self._window_waiting = False
 
     @property
     def held(self):
         with self.lock:
             return set(self.keys)
 
-    def _stop_reason(self):
+    def _hard_stop_reason(self):
+        """Stop requests from the host or the user; these end the round instead of waiting."""
         if self.executor.exit_event.is_set() or not self.owner._enabled:
             return "任务已停止"
         if (
@@ -66,22 +71,86 @@ class NativeInput:
             return "已暂停。为防止续跑时错位，本轮已结束"
         if self.executor.interaction is not self.channel:
             return "输入目标已改变，本轮已结束"
+        return None
+
+    def _session_reason(self):
         if self.cloud is not None:
             return self.cloud.stop_reason()
-        if not self.task.is_foreground():
-            return "游戏窗口失去焦点或输入目标改变，本轮已结束"
         return None
 
     def check(self):
         if self.reason:
             raise Stopped(self.reason)
-        reason = self._stop_reason()
+        reason = self._hard_stop_reason()
+        if reason:
+            self.stop(reason, user=True)
+            raise Stopped(reason)
+        reason = self._session_reason()
         if reason:
             self.stop(reason)
             raise Stopped(reason)
+        if self.cloud is None and not self.task.is_foreground():
+            self._wait_window()
 
-    def stop(self, reason):
+    def _log(self, message):
+        if self.report is not None:
+            self.report.log(message)
+            return
+        try:
+            self.task.log_info(f"[警车] {message}")
+        except Exception:
+            pass
+
+    def _set_window_waiting(self, waiting, *, announce=True):
+        message = None
+        with self._window_lock:
+            if waiting == self._window_waiting:
+                return
+            self._window_waiting = waiting
+            if announce:
+                message = (
+                    "游戏窗口不在前台，已松开按键，等待切回后继续"
+                    if waiting
+                    else "游戏窗口已回到前台，继续本轮"
+                )
+        if message:
+            self._log(message)
+
+    def _wait_window(self):
+        """Minimize/cover/focus loss only pauses inputs until the game window returns."""
+        self._set_window_waiting(True)
+        self.release_now(strict=False)
+        try:
+            while True:
+                if self.reason:
+                    raise Stopped(self.reason)
+                if self.done.is_set():
+                    raise Stopped(self.reason or "任务已停止")
+                reason = self._hard_stop_reason()
+                if reason:
+                    self.stop(reason, user=True)
+                    raise Stopped(reason)
+                reason = self._session_reason()
+                if reason:
+                    self.stop(reason)
+                    raise Stopped(reason)
+                if self.task.is_foreground():
+                    self.release_now()
+                    if self.reason:
+                        raise Stopped(self.reason)
+                    self._set_window_waiting(False)
+                    return
+                if self.keys or self.dragging:
+                    self.release_now(strict=False)
+                time.sleep(0.1)
+        finally:
+            with self._window_lock:
+                self._window_waiting = False
+
+    def stop(self, reason, *, user=False):
         with self.lock:
+            if user:
+                self.user_stopped = True
             self.reason = self.reason or reason
             self.release_now()
 
@@ -108,21 +177,22 @@ class NativeInput:
             self.release_now()
             self.watch.join(timeout=1)
 
-    def release_now(self):
+    def release_now(self, *, strict=True):
         with self.lock:
             if self.dragging:
                 try:
                     self.channel.mouse_up()
                     self.dragging = False
                 except Exception:
-                    self.reason = self.reason or "无法确认鼠标已释放"
+                    if strict:
+                        self.reason = self.reason or "无法确认鼠标已释放"
             for key in tuple(self.keys):
                 try:
                     if self.keyboard.send_key_up(key) is not False:
                         self.keys.discard(key)
                 except Exception:
                     continue
-            if self.keys:
+            if strict and self.keys:
                 self.reason = self.reason or "松键未确认，请手动检查键盘状态"
 
     async def release(self):
@@ -203,7 +273,7 @@ class NativeGame:
     def __init__(self, task, options, run, *, owner=None, cloud=None):
         self.task, self.options, self.ctx = task, options, run
         self.cloud = cloud
-        self.input = NativeInput(task, owner=owner, cloud=cloud)
+        self.input = NativeInput(task, owner=owner, cloud=cloud, report=run)
         self.current = None
         self.frame_id = 0
         self.width = self.height = 0
@@ -223,8 +293,14 @@ class NativeGame:
             return self.current
         await asyncio.sleep(0)
         self.input.check()
-        frame = self.task.executor.next_frame(time_out=1.5)
-        self.input.check()
+        frame = None
+        for attempt in range(3):
+            frame = self.task.executor.next_frame(time_out=1.5)
+            self.input.check()
+            if frame is not None and frame.ndim == 3 and frame.shape[2] in (3, 4):
+                break
+            if attempt < 2:
+                await asyncio.sleep(0.2)
         if frame is None or frame.ndim != 3 or frame.shape[2] not in (3, 4):
             self.input.stop("游戏截图不可用")
             raise Stopped(self.input.reason)

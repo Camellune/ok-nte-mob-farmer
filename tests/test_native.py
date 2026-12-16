@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -84,7 +85,7 @@ def test_written_down_values_ignore_config_override():
     assert (opt.mode, opt.start) == (FULL, "自动传送至南侧电话亭")
 
 
-@pytest.mark.parametrize("event", ["pause", "focus", "disable", "job", "exit", "change"])
+@pytest.mark.parametrize("event", ["pause", "disable", "job", "exit", "change"])
 async def test_release_keys_on_host_interruption(tmp_path, event):
     game, channel = game_stub(tmp_path)
     ctl, executor = game.input, game.task.executor
@@ -93,8 +94,6 @@ async def test_release_keys_on_host_interruption(tmp_path, event):
     await ctl.key_down("ShiftLeft")
     if event == "pause":
         executor.paused = True
-    if event == "focus":
-        game.task.is_foreground.return_value = False
     if event == "disable":
         game.task._enabled = False
     if event == "job":
@@ -106,11 +105,71 @@ async def test_release_keys_on_host_interruption(tmp_path, event):
     with pytest.raises(Stopped):
         await ctl.key_down("D")
     assert not ctl.held
+    assert ctl.user_stopped
     assert [c.args[0] for c in channel.send_key_down.call_args_list] == ["w", "shift"]
     assert sorted(c.args[0] for c in channel.send_key_up.call_args_list) == ["shift", "w"]
     with pytest.raises(Stopped):
         await game.tap(0.5, 0.5, settle=0)
     game.task.click.assert_not_called()
+
+
+async def test_focus_loss_waits_until_window_returns(tmp_path):
+    game, channel = game_stub(tmp_path)
+    ctl = game.input
+    await ctl.key_down("w")
+    game.task.is_foreground.return_value = False
+    outcome = {}
+
+    def resume():
+        ctl.check()
+        outcome["resumed"] = True
+
+    worker = threading.Thread(target=resume)
+    worker.start()
+    deadline = time.monotonic() + 2
+    while not channel.send_key_up.called and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert channel.send_key_up.called
+    assert not ctl.held and ctl.reason is None and not ctl.user_stopped
+    assert worker.is_alive()
+    game.task.is_foreground.return_value = True
+    worker.join(2)
+    assert outcome.get("resumed") and not worker.is_alive()
+    assert ctl.reason is None
+
+
+async def test_focus_wait_still_honors_pause(tmp_path):
+    game, channel = game_stub(tmp_path)
+    ctl, executor = game.input, game.task.executor
+    game.task.is_foreground.return_value = False
+    outcome = {}
+
+    def wait():
+        try:
+            ctl.check()
+        except Stopped as error:
+            outcome["reason"] = str(error)
+
+    worker = threading.Thread(target=wait)
+    worker.start()
+    deadline = time.monotonic() + 2
+    while not ctl._window_waiting and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert ctl._window_waiting
+    executor.paused = True
+    worker.join(2)
+    assert not worker.is_alive()
+    assert "已暂停" in outcome["reason"]
+    assert ctl.user_stopped
+
+
+async def test_missing_frame_is_a_failure_not_a_user_stop(tmp_path):
+    game, _ = game_stub(tmp_path)
+    game.task.executor.next_frame.return_value = None
+    with pytest.raises(Stopped, match="游戏截图不可用"):
+        await game.frame(fresh=True)
+    assert game.input.reason == "游戏截图不可用"
+    assert not game.input.user_stopped
 
 
 async def test_watchdog_releases_through_blocking_capture(tmp_path):
@@ -131,7 +190,7 @@ async def test_cancellation_interrupts_long_leg_without_issuing_recovery(tmp_pat
 
     async def leg(game):
         await game.input.key_down("a")
-        game.task.is_foreground.return_value = False
+        game.task.executor.paused = True
         await asyncio.sleep(10)
 
     monkeypatch.setattr(run, "execute", leg)
