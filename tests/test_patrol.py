@@ -179,6 +179,26 @@ async def test_party_search_only_switches_to_verified_slot(monkeypatch, team, vi
     flow.close_party.assert_awaited_once()
 
 
+@pytest.mark.parametrize("position", [1, 2, 3, 4])
+async def test_canhong_slot_found_at_any_position(monkeypatch, position):
+    options = Options.testing(team_slot=None, auto_find=False, member_slot=1)
+    game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
+    members = ["角色甲", "角色乙", "角色丙", "角色丁"]
+    members[position - 1] = "残虹"
+
+    async def read(_, slot, **kwargs):
+        return {"slot": slot, "members": members}
+
+    monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(3, True)))
+    monkeypatch.setattr(flow, "focus_preset", AsyncMock(return_value=PartyPanel(3, True)))
+    monkeypatch.setattr(flow, "read_party", read)
+    monkeypatch.setattr(flow, "close_party", AsyncMock())
+    party = await flow.verify_canhong_party(game, options)
+    assert party["slot"] == 3
+    assert game.police_pickup_member == (position, "残虹")
+    flow.close_party.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     ("details", "can_retry"),
     [

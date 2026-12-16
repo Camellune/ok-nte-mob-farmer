@@ -170,6 +170,14 @@ class DailyRegistrationTests(unittest.TestCase):
         self.assertIsNotNone(item)
         self.assertTrue(item["enabled"])
 
+    def test_registration_keeps_routine_settings(self):
+        self.routine.routine_task_configs[ROW] = {"出场角色": "2 号位"}
+        registration = Registration(self.module, self.routine, self.task)
+        try:
+            self.assertEqual(self.routine.routine_task_configs[ROW], {"出场角色": "2 号位"})
+        finally:
+            registration.close()
+
 
 class BootstrapTests(unittest.TestCase):
     def setUp(self):

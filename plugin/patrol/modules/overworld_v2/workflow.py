@@ -168,8 +168,11 @@ async def select_pickup_member(game):
     await safe_abort(game, "overworld_v2_character_unconfirmed", f"未确认{name}已在场")
 
 
+def canhong_slot(members):
+    return next((index for index, name in enumerate(members, 1) if name == "残虹"), None)
+
+
 async def verify_canhong_party(game, settings):
-    member = settings.member_slot
     state = await open_party(game)
     current = [state.slot] if state.active and state.slot else []
     if settings.team_slot:
@@ -189,16 +192,18 @@ async def verify_canhong_party(game, settings):
                     raise
                 continue
             observed[slot] = party["members"]
-            if party["members"][member - 1 : member] != ["残虹"]:
+            member = canhong_slot(party["members"])
+            if member is None:
                 continue
             if not state.active:
                 await enable_selected(game, state)
                 party = await read_party(game, require_full=False, require_active=True, slot=slot)
-                if party["members"][member - 1 : member] != ["残虹"]:
+                member = canhong_slot(party["members"])
+                if member is None:
                     await safe_abort(
                         game,
                         "overworld_v2_canhong_mismatch",
-                        f"启用第 {slot} 队后未确认 {member} 号位残虹",
+                        f"启用第 {slot} 队后未确认残虹",
                         state={"party": party},
                     )
             await game.capture_evidence("combat_party", fresh=False)
@@ -208,7 +213,7 @@ async def verify_canhong_party(game, settings):
             await safe_abort(
                 game,
                 "overworld_v2_canhong_mismatch",
-                f"{target}未读到 {member} 号位残虹",
+                f"{target}未读到残虹",
                 evidence_label="police_party_mismatch",
                 state={"presets": observed},
             )
@@ -226,7 +231,8 @@ async def stage_prepare(game, *, settings) -> dict:
     """Teleport to the south phone booth, confirm the preset and switch to the field member."""
     game.police_allow_stealth = settings.has_canhong
     member_slot = None if settings.has_canhong else settings.member_slot
-    await _log(game, f"{settings.start}, 核对编队与 {settings.member_slot} 号位")
+    target_slot = "自动识别残虹号位" if settings.has_canhong else f"{settings.member_slot} 号位"
+    await _log(game, f"{settings.start}, 核对编队与 {target_slot}")
     await game.dismiss_reward()
     if await game.find("使用复活道具", (0.25, 0.16, 0.50, 0.16), fresh=True, score=0.90):
         await game.click_text("取消", (0.18, 0.58, 0.36, 0.22), timeout=4)

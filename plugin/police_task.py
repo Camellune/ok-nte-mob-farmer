@@ -25,7 +25,7 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         self.instructions = (
             "中文界面，16:9，至少 1920×1080，界面缩放和热键用默认值。"
             "先激活南侧电话亭，把支持智能驾驶的摩托车设为 T 当前载具。"
-            "选残虹隐身时先在下方指定编队和残虹号位；其他角色选直接取车。"
+            "选残虹隐身时先在下方指定编队，脚本自动读取 1–4 号位找出残虹；其他角色选直接取车。"
             "每次固定完整巡场并消星。端游请保持前台，云游戏请保持游戏标签页可见。"
         )
         self.default_config.update(DEFAULTS)

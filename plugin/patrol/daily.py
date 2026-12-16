@@ -1,6 +1,5 @@
 # 日常任务注册模块
 import sys
-from copy import deepcopy
 from importlib import import_module
 
 ROW = "nte_police_patrol"
@@ -105,16 +104,14 @@ class Registration:
         self.listeners = []
         self.items_key = routine.CONF_ITEMS
         self.items = routine.config
-        self.settings = routine.routine_task_configs
         existing = self.items.get(self.items_key, [])
         _log(f"[PolicePatrol] 配置现有行: {[i for i in existing if isinstance(i, dict) and i.get('id') == ROW]}")
         saved = self.store.get("row", {})
-        settings = self.store.get("settings", {})
         if not isinstance(existing, list) or not all(isinstance(item, dict) for item in existing):
             raise ValueError("日常任务列表格式不兼容")
         if not all(
             isinstance(c, dict) and callable(getattr(c, "save_file", None))
-            for c in (self.items, self.settings)
+            for c in (self.items, self.store)
         ):
             raise ValueError("日常任务配置接口不兼容")
         try:
@@ -126,9 +123,7 @@ class Registration:
             items.insert(position, {"id": ROW, "enabled": enabled})
             _log(f"[PolicePatrol] 写回行 enabled={enabled}, index={position}")
             dict.__setitem__(self.items, self.items_key, items)
-            dict.__setitem__(self.settings, ROW, deepcopy(settings))
             self._observe(self.items, self._save_row)
-            self._observe(self.settings, self._save_settings)
             setattr(routine, _BINDING, self)
         except Exception:
             self.close()
@@ -170,10 +165,6 @@ class Registration:
             if isinstance(item, dict) and item.get("id") == ROW:
                 self.store["row"] = {"index": index}
                 return
-
-    def _save_settings(self):
-        if ROW in self.settings:
-            self.store["settings"] = deepcopy(self.settings[ROW])
 
     def detach(self, task):
         self.tasks = [t for t in self.tasks if t is not task]
