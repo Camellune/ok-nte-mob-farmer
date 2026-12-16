@@ -38,7 +38,7 @@ def ensure_entry(task_class=None, module=None):
                 break
     if cls is None:
         return None
-    entry = host.DailyRoutineEntry(ROW, cls, enabled_by_default=False)
+    entry = host.DailyRoutineEntry(ROW, cls, enabled_by_default=True)
     host.DAILY_ROUTINE_ENTRIES = (*entries, entry)
     _log(f"[PolicePatrol] 日常条目已注册: {ROW} -> {cls.__module__}.{cls.__name__}")
     return entry
@@ -140,20 +140,20 @@ class Registration:
                 return item.get("enabled") is True
         config_file = getattr(self.items, "config_file", None)
         if not config_file:
-            return False
+            return True
         try:
             from ok.util.file import read_json_file
 
             raw = read_json_file(config_file) or {}
         except Exception:
-            return False
+            return True
         raw_items = raw.get(self.items_key)
         if not isinstance(raw_items, list):
-            return False
+            return True
         for item in raw_items:
             if isinstance(item, dict) and item.get("id") == ROW:
                 return item.get("enabled") is True
-        return False
+        return True
 
     def _observe(self, config, save_own):
         previous = config.save_file

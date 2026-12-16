@@ -114,11 +114,11 @@ class DailyRegistrationTests(unittest.TestCase):
         finally:
             registration.close()
 
-    def test_missing_value_defaults_off(self):
-        STORES["PolicePatrolDaily"] = {"row": {"enabled": True, "index": 9}, "settings": {}}
+    def test_missing_value_defaults_on(self):
+        STORES["PolicePatrolDaily"] = {"row": {"enabled": False, "index": 9}, "settings": {}}
         registration = Registration(self.module, self.routine, self.task)
         try:
-            self.assertFalse(self.registered_item()["enabled"])
+            self.assertTrue(self.registered_item()["enabled"])
         finally:
             registration.close()
 
