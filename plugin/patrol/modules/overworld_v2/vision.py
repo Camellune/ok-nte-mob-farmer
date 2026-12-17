@@ -715,6 +715,7 @@ def stealth_ready(pixels):
 
 
 MINIMAP_CENTER = (174, 155)
+DRIVING_MINIMAP_CENTER = (168, 160)
 MINIMAP_BOX = (86, 67, 176, 176)
 
 
@@ -1545,7 +1546,8 @@ def _vehicle_landmark_offset(mini, name, *, scale=1.0):
         icon = cv2.resize(icon, None, fx=scale, fy=scale)
     scores = cv2.matchTemplate(mini, icon, cv2.TM_CCOEFF_NORMED)
     _, score, _, (x, y) = cv2.minMaxLoc(scores)
-    dx, dy = x + icon.shape[1] / 2 - 88, y + icon.shape[0] / 2 - 88
+    dx = x + icon.shape[1] / 2 - (DRIVING_MINIMAP_CENTER[0] - MINIMAP_BOX[0])
+    dy = y + icon.shape[0] / 2 - (DRIVING_MINIMAP_CENTER[1] - MINIMAP_BOX[1])
     # Tracked icons on the rim are clamped and cannot supply a world offset.
     if score >= 0.79 and math.hypot(dx, dy) < 71:
         return dx, dy
@@ -1621,7 +1623,7 @@ def south_gate_marker_below_arrow(pixels):
     icon = _scene_template("south_gate_icon.png")
     lower = icon[icon.shape[0] // 2 :]
     # At the gate the arrow overlays the top of the marker; search just below it.
-    cx, cy = MINIMAP_CENTER
+    cx, cy = DRIVING_MINIMAP_CENTER
     roi = pixels[cy + 5 : cy + 36, cx - 19 : cx + 20]
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, lower, cv2.TM_CCOEFF_NORMED))

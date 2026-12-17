@@ -2350,8 +2350,17 @@ async def stage_clear_wanted_via_tutorial(game, *, from_driver=False, from_wante
     if from_wanted_road or not await game.find("探索指南", F1_GUIDE_TITLE_ROI, contains=True, fresh=True):
         if not (from_driver or from_wanted_road):
             await game.ensure_map()
-        await game.press("F1", settle=0.8)
-        await game.wait_text("探索指南", F1_GUIDE_TITLE_ROI, contains=True, timeout=8)
+        for attempt in range(3):
+            await game.press("F1", settle=0.8)
+            try:
+                await game.wait_text("探索指南", F1_GUIDE_TITLE_ROI, contains=True, timeout=6)
+                break
+            except TaskError:
+                if attempt == 2:
+                    raise
+                if await dismount_if_needed(game):
+                    continue
+                await game.press("Escape", settle=0.8)
 
     tab_hits = await game.texts(F1_TUTORIAL_TAB_ROI, fresh=True)
     role_tab = detect_tutorial_screen(tab_hits)["role_tab"]
@@ -2427,12 +2436,17 @@ async def stage_clear_wanted_via_tutorial(game, *, from_driver=False, from_wante
 
 
 async def dismount_if_needed(game):
-    pixels = reference(await game.frame(fresh=True))
-    in_driver = (
-        stopped_police_meter(pixels)
-        or police_driver_meter(pixels)
-        or police_driver_hud(await game.texts(DRIVE_HELP, fresh=False))
-    )
+    in_driver = False
+    for _ in range(5):
+        pixels = reference(await game.frame(fresh=True))
+        in_driver = (
+            stopped_police_meter(pixels)
+            or police_driver_meter(pixels)
+            or police_driver_hud(await game.texts(DRIVE_HELP, fresh=False))
+        )
+        if in_driver:
+            break
+        await asyncio.sleep(0.4)
     if not in_driver:
         return False
     await _brake_to_rest(game, "Space")

@@ -306,12 +306,12 @@ def _calibrate_parked_minimap(point, heading, minimap):
 async def _align_gate_by_map(game, point, heading, trace, parking_target):
     ctl = game.input
     curvature = 900.0
-    gain = {"w": 0.023, "s": 0.023}
+    gain = {"w": 0.012, "s": 0.012}
     minimum_hold = {"w": 0.30, "s": 0.30}
     inside = parking_target.can_maneuver
     best_error = math.inf
     stagnant = 0
-    for _ in range(6):
+    for _ in range(12):
         if parking_target.accepts(point, heading) or not inside(point):
             break
         move = parking_move(point, heading, curvature, entrance=True, parking_target=parking_target)
@@ -320,7 +320,7 @@ async def _align_gate_by_map(game, point, heading, trace, parking_target):
         step, turn = move
         gear = "w" if step > 0 else "s"
         side = {-1: "a", 0: None, 1: "d"}[turn]
-        seconds = min(1.8, max(minimum_hold[gear], (abs(step) / gain[gear]) ** 0.55))
+        seconds = min(3.0, max(minimum_hold[gear], (abs(step) / gain[gear]) ** 0.55))
         start_point, start_heading = point, heading
         game.last_parked_world_map = None
         if side:
