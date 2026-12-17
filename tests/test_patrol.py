@@ -689,6 +689,7 @@ def _road_patches(monkeypatch):
     monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
     monkeypatch.setattr(flow, "road_geometry", lambda pixels: pixels["road"])
     monkeypatch.setattr(flow, "ground_is_grass", lambda pixels: pixels["grass"])
+    monkeypatch.setattr(flow, "melee_heading", lambda pixels: pixels.get("heading"))
 
 
 async def test_return_road_fine_tunes_when_star_already_on_road(monkeypatch):
@@ -739,3 +740,58 @@ async def test_return_road_waits_for_road_reading_before_walking(monkeypatch):
     assert result["at_road"] is True
     assert game.input.holds == []
     assert game.input.steps == []
+
+
+def test_melee_heading_reads_minimap_arrow():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    for x in range(60):
+        half = max(0, (59 - x) // 3)
+        frame[160 - half : 160 + half + 1, 100 + x] = (0, 255, 255)
+    heading = vision.melee_heading(frame)
+    assert heading is not None
+    assert heading[0] > 0.9
+    assert abs(heading[1]) < 0.1
+
+
+def test_road_cross_section_accepts_road_far_below_center():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[55 + 108 : 55 + 133, 73 + 20 : 73 + 146] = (100, 100, 100)
+    section = vision.road_cross_section(frame)
+    assert section is not None
+    assert section[1] == pytest.approx(37.0, abs=0.5)
+
+
+def test_jump_direction_follows_minimap_heading():
+    assert flow.jump_direction((10.0, 0.0), "s") == "s"
+    assert flow.jump_direction((10.0, 0.0), "s", (0.0, 1.0)) == "a"
+    assert flow.jump_direction((0.0, 10.0), "a", (1.0, 0.0)) == "d"
+
+
+async def test_return_road_steers_by_heading_after_camera_turned(monkeypatch):
+    _road_patches(monkeypatch)
+    game = _RoadGame(
+        [
+            {"road": None, "grass": False},
+            {"road": (90.0, 37.5), "grass": False, "heading": (0.0, 1.0)},
+            {"road": (90.0, 12.0), "grass": False, "heading": (0.0, 1.0)},
+            {"road": (90.0, 3.3), "grass": False, "heading": (0.0, 1.0)},
+        ]
+    )
+    result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
+    assert result["at_road"] is True
+    assert game.input.holds == [("w", 0.9), ("w", 0.9)]
+
+
+async def test_return_road_grass_jumps_toward_road_center_by_heading(monkeypatch):
+    _road_patches(monkeypatch)
+    game = _RoadGame(
+        [
+            {"road": None, "grass": False},
+            {"road": (90.0, 41.0), "grass": True, "heading": (1.0, 0.0)},
+            {"road": (90.0, 3.2), "grass": False, "heading": (1.0, 0.0)},
+        ]
+    )
+    result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
+    assert result["at_road"] is True
+    assert game.input.steps == [("down", "d"), ("up", "d")]
+    assert game.input.holds == [("Space", 0.08)]

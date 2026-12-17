@@ -74,6 +74,7 @@ from .vision import (
     interaction_bar_visible,
     match_scouted_body,
     melee_flag_offset,
+    melee_heading,
     melee_minimap,
     melee_offset,
     nearby_vehicle,
@@ -619,7 +620,7 @@ async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
             break
         if offset is None or max(map(abs, offset)) <= FEINIAO_ALIGN_OFFSET:
             break
-        key = jump_direction(offset, "s")
+        key = jump_direction(offset, "s", melee_heading(pixels))
         distance = max(map(abs, offset))
         seconds = min(0.45, max(0.12, (distance - 6) * 0.05))
         await _log(game, f"距飞鸟旗标 {distance:.1f} 像素，按 {key.upper()} {seconds:.2f} 秒走近")
@@ -638,14 +639,18 @@ async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
     return pixels, offset, corrections, near_prompt
 
 
-def jump_direction(offset, previous):
-    # From the v1 stop the camera faces west. W/S travel west/east and D/A north/south.
+def jump_direction(offset, previous, heading=None):
     if offset is None or max(map(abs, offset)) < 1.5:
         return {"w": "s", "s": "w", "a": "d", "d": "a"}[previous]
     dx, dy = offset
-    if abs(dx) >= abs(dy):
-        return "s" if dx > 0 else "w"
-    return "a" if dy > 0 else "d"
+    if heading is None:
+        # From the v1 stop the camera faces west. W/S travel west/east and D/A north/south.
+        if abs(dx) >= abs(dy):
+            return "s" if dx > 0 else "w"
+        return "a" if dy > 0 else "d"
+    fx, fy = heading
+    options = {"w": (fx, fy), "s": (-fx, -fy), "d": (-fy, fx), "a": (fy, -fx)}
+    return max(options, key=lambda key: options[key][0] * dx + options[key][1] * dy)
 
 
 async def _wanted_banner(game, pixels):
@@ -720,9 +725,10 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
         origin = melee_minimap(pixels)
         start_offset = melee_flag_offset(pixels) or (0, 0)
         offset = start_offset
+        heading = melee_heading(pixels)
 
         async def watch_star():
-            nonlocal offset
+            nonlocal offset, heading
             next_banner = time.monotonic() + 2
             while True:
                 sample = await source.capture()
@@ -735,6 +741,9 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     if state.active:
                         game.police_star_at = time.monotonic()
                         return state.stars
+                    observed = melee_heading(corner)
+                    if observed is not None:
+                        heading = observed
                     offset = melee_flag_offset(corner)
                     if offset is None:
                         drift = melee_offset(origin, corner)
@@ -760,7 +769,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     and offset is not None
                     and max(map(abs, offset)) > JUMP_ALIGN_OFFSET
                 ):
-                    key = jump_direction(offset, direction)
+                    key = jump_direction(offset, direction, heading)
                     distance = max(map(abs, offset))
                     seconds = min(0.45, (distance - 12) * 0.045)
                     await _log(game, f"跳攻后偏离旗标，按 {key.upper()} {seconds:.2f} 秒回旗")
@@ -773,7 +782,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     corrections.append((key, round(seconds, 2)))
                     last_correction_at = count
                     continue
-                direction = jump_direction(offset, direction)
+                direction = jump_direction(offset, direction, heading)
                 await ctl.key_down(direction)
                 try:
                     await ctl.hold("Space", 0.06)
@@ -834,6 +843,7 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
     corrections = 0
     road = None
     aligned = False
+    last_key = "a"
     for observation in range(ROAD_ALIGN_OBSERVATIONS):
         frame = await game.frame(fresh=True)
         pixels = reference(frame)
@@ -856,8 +866,10 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
             break
         if observation == ROAD_ALIGN_OBSERVATIONS - 1 or time.monotonic() - getattr(game, "police_star_at", road_at) >= ROAD_ALIGN_SECONDS:
             break
+        heading = melee_heading(pixels)
         if grass:
-            key = "a" if error > 0 else "d"
+            key = jump_direction((0.0, 2.0 if road[1] > 0 else -2.0), last_key, heading)
+            last_key = key
             seconds = GRASS_STEP_SECONDS
             await _log(game, f"脚下仍是草地，按 {key.upper()} {seconds:.2f} 秒跳向路面")
             await ctl.key_down(key)
@@ -867,7 +879,8 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
             finally:
                 await ctl.key_up(key)
         else:
-            key = "a" if error > 0 else "d"
+            key = jump_direction((0.0, 2.0 if error > 0 else -2.0), last_key, heading)
+            last_key = key
             seconds = min(0.90, max(0.14, abs(error) * 0.14))
             await _log(game, f"白线站位偏移 {road[1]:+.1f}，按 {key.upper()} {seconds:.2f} 秒微调")
             await ctl.hold(key, seconds)
