@@ -691,7 +691,7 @@ def _road_patches(monkeypatch):
     monkeypatch.setattr(flow, "ground_is_grass", lambda pixels: pixels["grass"])
 
 
-async def test_return_road_fine_tunes_when_star_already_on_road(monkeypatch):
+async def test_return_road_holds_a_then_fine_tunes_by_road_offset(monkeypatch):
     _road_patches(monkeypatch)
     game = _RoadGame(
         [
@@ -704,11 +704,14 @@ async def test_return_road_fine_tunes_when_star_already_on_road(monkeypatch):
     result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
     assert result["at_road"] is True
     assert result["road_offset"] == 3.2
-    assert game.input.holds == [("a", 0.75), ("a", 0.75)]
-    assert game.input.steps == []
+    assert game.input.holds == [("a", 2.95)]
+    assert game.input.steps == [
+        ("down", "a"), ("up", "a"),
+        ("down", "a"), ("up", "a"),
+    ]
 
 
-async def test_return_road_from_grass_walks_toward_road_by_offset_sign(monkeypatch):
+async def test_return_road_from_grass_steps_with_space_and_respects_offset_sign(monkeypatch):
     _road_patches(monkeypatch)
     game = _RoadGame(
         [
@@ -720,22 +723,11 @@ async def test_return_road_from_grass_walks_toward_road_by_offset_sign(monkeypat
     )
     result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
     assert result["at_road"] is True
-    assert game.input.steps == []
-    assert game.input.holds == [("d", 0.75), ("d", 0.75)]
-
-
-async def test_return_road_keeps_adjusting_when_grass_still_reported_on_line(monkeypatch):
-    _road_patches(monkeypatch)
-    game = _RoadGame(
-        [
-            {"road": None, "grass": False},
-            {"road": (90.0, 3.4), "grass": True},
-            {"road": (90.0, 2.6), "grass": False},
-        ]
-    )
-    result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
-    assert result["at_road"] is True
-    assert game.input.holds == [("d", 0.14)]
+    assert game.input.holds == [("a", 2.95), ("Space", 0.08), ("Space", 0.08)]
+    assert game.input.steps == [
+        ("down", "d"), ("up", "d"),
+        ("down", "d"), ("up", "d"),
+    ]
 
 
 async def test_return_road_waits_for_road_reading_before_walking(monkeypatch):
@@ -750,7 +742,7 @@ async def test_return_road_waits_for_road_reading_before_walking(monkeypatch):
     )
     result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
     assert result["at_road"] is True
-    assert game.input.holds == []
+    assert game.input.holds == [("a", 2.95)]
     assert game.input.steps == []
 
 

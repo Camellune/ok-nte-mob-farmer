@@ -600,8 +600,6 @@ FEINIAO_ALIGN_OFFSET = 10.0
 JUMP_ALIGN_OFFSET = 17.0
 JUMP_CORRECTION_INTERVAL = 3
 JUMP_ATTACK_SECONDS = 75.0
-ROAD_ALIGN_OBSERVATIONS = 28
-ROAD_ALIGN_SECONDS = 30.0
 CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
 
 
@@ -825,7 +823,9 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
     ctl = game.input
     star_frame = await game.frame(fresh=True)
     reason = f"{pickup_member(game)[1]}第 {count} 次跳攻拿到一星" if count else "恢复现场已通缉"
-    await _log(game, f"{reason}，小步返回路面并对齐白线")
+    await _log(game, f"{reason}，按 A 2.95 秒返回路肩")
+    await ctl.hold("a", 2.95)
+    await _log(game, "回路肩 A 已松开，核对公路位置")
     road_at = time.monotonic()
     star = await game.capture_evidence(f"police_{token}_one_star", frame=star_frame, required=True)
     await asyncio.sleep(0.18)
@@ -833,34 +833,35 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
     corrections = 0
     road = None
     aligned = False
-    for observation in range(ROAD_ALIGN_OBSERVATIONS):
+    for observation in range(8):
         frame = await game.frame(fresh=True)
         pixels = reference(frame)
         number = getattr(frame, "video_frames", None)
         fresh = number is None or number != previous_video
         previous_video = number
-        if not fresh:
-            await asyncio.sleep(0.18)
-            continue
-        road = road_geometry(pixels)
-        if road is None:
-            await asyncio.sleep(0.18)
-            if observation == ROAD_ALIGN_OBSERVATIONS - 1:
+        road = road_geometry(pixels) if fresh else None
+        if road is not None:
+            grass = ground_is_grass(pixels)
+            error = road[1] - PICKUP_ROAD_OFFSET
+            if abs(error) <= PICKUP_ROAD_TOLERANCE and not grass:
+                aligned = True
                 break
-            continue
-        grass = ground_is_grass(pixels)
-        error = road[1] - PICKUP_ROAD_OFFSET
-        if not grass and abs(error) <= PICKUP_ROAD_TOLERANCE:
-            aligned = True
+        if observation == 7 or time.monotonic() - getattr(game, "police_star_at", road_at) >= 12.5:
             break
-        if observation == ROAD_ALIGN_OBSERVATIONS - 1 or time.monotonic() - getattr(game, "police_star_at", road_at) >= ROAD_ALIGN_SECONDS:
-            break
-        key = "a" if error > 0 else "d"
-        seconds = min(0.75, max(0.14, abs(error) * 0.14))
-        await _log(game, f"白线站位偏移 {road[1]:+.1f}，按 {key.upper()} {seconds:.2f} 秒微调")
-        await ctl.hold(key, seconds)
-        corrections += 1
-        road_at = time.monotonic()
+        if road is not None:
+            key = "a" if error > 0 else "d"
+            # On the fixed approach .45 s moved the minimap offset by 2.7 px.
+            seconds = 0.45 if grass else min(0.55, max(0.14, abs(error) * 0.14))
+            await _log(game, f"白线站位偏移 {road[1]:+.1f}，按 {key.upper()} {seconds:.2f} 秒微调")
+            await ctl.key_down(key)
+            try:
+                if grass:
+                    await ctl.hold("Space", 0.08)
+                await asyncio.sleep(seconds)
+            finally:
+                await ctl.key_up(key)
+            corrections += 1
+            road_at = time.monotonic()
         await asyncio.sleep(0.18)
     scene = await game.capture_evidence(f"police_{token}_road_position", frame=frame, required=not aligned)
     if not aligned:
