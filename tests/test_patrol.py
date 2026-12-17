@@ -491,3 +491,160 @@ async def test_failed_round_does_not_restore_original_party(tmp_path, monkeypatc
     with pytest.raises(TaskError, match="地图确认位置失败"):
         await run.execute(game)
     restore.assert_not_awaited()
+
+
+class _ClockGame:
+    def __init__(self, locked_states):
+        self.locked = list(locked_states)
+        self.taps = []
+        self.escapes = 0
+        self.phone_calls = 0
+        self.logs = []
+        self.ctx = SimpleNamespace(log=self.logs.append)
+
+    async def find(self, labels, region=None, *, fresh=False, contains=False, score=0.75):
+        return None
+
+    async def wait_text(self, labels, region=None, **kwargs):
+        return SimpleNamespace(x=0.82, y=0.30, text=str(labels), score=0.9)
+
+    async def tap(self, x, y, **kwargs):
+        self.taps.append((x, y))
+
+    async def phone(self):
+        self.phone_calls += 1
+
+    async def press(self, key, **kwargs):
+        if key == "Escape":
+            self.escapes += 1
+
+    async def frame(self, fresh=False):
+        return SimpleNamespace(pixels=np.zeros((1080, 1920, 3), np.uint8))
+
+    async def texts(self, region=None, fresh=False):
+        if region == flow.TIME_LOCK_ROI:
+            locked = self.locked.pop(0) if self.locked else False
+            if locked:
+                return [SimpleNamespace(text="当前任务时间已锁定，如需变更，请先取消任务追踪。", score=0.92)]
+            return []
+        return []
+
+
+async def test_time_lock_backs_out_clears_quest_and_retries(monkeypatch):
+    game = _ClockGame([True, False])
+    clear = AsyncMock()
+    monkeypatch.setattr(flow, "clear_quest", clear)
+    checks = {"count": 0}
+
+    def hud(pixels):
+        checks["count"] += 1
+        return checks["count"] > 1
+
+    monkeypatch.setattr(flow, "field_hud", hud)
+    await flow._ensure_clock_unlocked(game)
+    clear.assert_awaited_once_with(game)
+    assert game.escapes == 1
+    assert len(game.taps) == 2
+    assert any("时间已锁定" in line for line in game.logs)
+
+
+async def test_time_still_locked_after_clear_quest_aborts(monkeypatch):
+    game = _ClockGame([True, True])
+    clear = AsyncMock()
+    monkeypatch.setattr(flow, "clear_quest", clear)
+    monkeypatch.setattr(flow, "field_hud", lambda pixels: True)
+    with pytest.raises(TaskError, match="仍锁定"):
+        await flow._ensure_clock_unlocked(game)
+    clear.assert_awaited_once_with(game)
+    assert len(game.taps) == 2
+
+
+async def test_time_lock_polls_for_banner_that_appears_late(monkeypatch):
+    game = _ClockGame([False, False, True, False])
+    clear = AsyncMock()
+    monkeypatch.setattr(flow, "clear_quest", clear)
+    checks = {"count": 0}
+
+    def hud(pixels):
+        checks["count"] += 1
+        return checks["count"] > 1
+
+    monkeypatch.setattr(flow, "field_hud", hud)
+    await flow._ensure_clock_unlocked(game)
+    clear.assert_awaited_once_with(game)
+    assert game.escapes == 1
+    assert len(game.taps) == 2
+
+
+class _ApproachGame:
+    def __init__(self, prompts, offsets):
+        self.prompts = list(prompts)
+        self.offsets = list(offsets)
+        self.frames = 0
+        self.logs = []
+        self.ctx = SimpleNamespace(log=self.logs.append)
+
+    async def texts(self, region=None, fresh=False):
+        shown = self.prompts.pop(0) if self.prompts else False
+        return [SimpleNamespace(text="飞鸟", score=0.9, x=0.61, y=0.56)] if shown else []
+
+    async def frame(self, fresh=False):
+        self.frames += 1
+        return SimpleNamespace(pixels=np.array([self.frames]))
+
+
+class _ApproachCtl:
+    def __init__(self):
+        self.holds = []
+
+    async def hold(self, key, seconds):
+        self.holds.append((key, seconds))
+
+
+async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
+    game = _ApproachGame([False, False, False, False], [])
+    ctl = _ApproachCtl()
+    offsets = [(22.0, 0.0), (14.0, 0.0), (8.0, 0.0)]
+    monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
+    monkeypatch.setattr(
+        flow, "melee_flag_offset", lambda pixels: offsets[min(int(pixels[0]), len(offsets) - 1)]
+    )
+    pixels, offset, corrections, near_prompt = await flow._approach_feiniao(
+        game, ctl, np.array([0]), from_parking=True, align_endpoint=False
+    )
+    assert offset == (8.0, 0.0)
+    assert near_prompt is False
+    assert corrections == [("s", 0.45), ("s", 0.4)]
+    assert ctl.holds == [("s", 0.45), ("s", 0.4)]
+
+
+async def test_feiniao_approach_stops_when_interaction_prompt_seen(monkeypatch):
+    game = _ApproachGame([True], [])
+    ctl = _ApproachCtl()
+    monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
+    monkeypatch.setattr(flow, "melee_flag_offset", lambda pixels: (24.0, 0.0))
+    pixels, offset, corrections, near_prompt = await flow._approach_feiniao(
+        game, ctl, np.array([0]), from_parking=True, align_endpoint=False
+    )
+    assert near_prompt is True
+    assert corrections == []
+    assert ctl.holds == []
+    assert offset == (24.0, 0.0)
+
+
+async def test_feiniao_approach_aborts_when_never_aligned(monkeypatch):
+    game = _ApproachGame([], [])
+    ctl = _ApproachCtl()
+    monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
+    monkeypatch.setattr(flow, "melee_flag_offset", lambda pixels: (30.0, 0.0))
+    abort = AsyncMock(side_effect=TaskError("overworld_v2_feiniao_not_aligned", "未确认"))
+    monkeypatch.setattr(flow, "safe_abort", abort)
+    with pytest.raises(TaskError, match="未确认"):
+        await flow._approach_feiniao(
+            game, ctl, np.array([0]), from_parking=True, align_endpoint=False
+        )
+    assert len(ctl.holds) == 6
+    assert abort.await_args.args[1] == "overworld_v2_feiniao_not_aligned"
+    state = abort.await_args.kwargs["state"]
+    assert state["offset"] == (30.0, 0.0)
+    assert len(state["steps"]) == 6

@@ -56,6 +56,7 @@ from .vision import (
     PHONE_MENU_ROI,
     TIME_CONFIRM_ROI,
     TIME_DIAL_OCR_ROI,
+    TIME_LOCK_ROI,
     TIME_TITLE_ROI,
     WANTED_BANNER_ROI,
     beside_rear_wheel,
@@ -380,6 +381,65 @@ async def stage_flag_and_camp(game) -> dict:
     return {"parking": "废弃演训场公路停车点", "evidence": parking}
 
 
+async def _time_clock_locked(game) -> bool:
+    hits = await game.texts(TIME_LOCK_ROI, fresh=True)
+    joined = " ".join(normalized_text(hit.text) for hit in hits if hit.score >= 0.55)
+    return "已锁定" in joined or "取消任务追踪" in joined
+
+
+async def _confirm_time_clock_locked(game) -> bool:
+    for index in range(4):
+        if index:
+            await asyncio.sleep(0.25)
+        if await _time_clock_locked(game):
+            return True
+    return False
+
+
+async def _open_time_system(game) -> None:
+    if await game.find("时间系统", TIME_TITLE_ROI, contains=True, fresh=True):
+        return
+    clock_app = await game.find("时间系统", PHONE_MENU_ROI, contains=True, fresh=True)
+    if not clock_app:
+        await game.phone()
+        clock_app = await game.wait_text("时间系统", PHONE_MENU_ROI, contains=True, timeout=8)
+    await game.tap(clock_app.x, clock_app.y - 0.06, settle=0.9)
+    await game.wait_text("时间系统", TIME_TITLE_ROI, contains=True, timeout=8)
+
+
+async def _back_to_main_page(game) -> bool:
+    for _ in range(4):
+        if field_hud(reference(await game.frame(fresh=True))):
+            return True
+        await game.press("Escape", settle=0.65)
+    return False
+
+
+async def _ensure_clock_unlocked(game) -> None:
+    for attempt in range(2):
+        await _open_time_system(game)
+        if not await _confirm_time_clock_locked(game):
+            return
+        if attempt:
+            break
+        await _log(game, "时间系统提示任务时间已锁定，退回主页面到任务系统取消追踪后重试")
+        if not await _back_to_main_page(game):
+            await safe_abort(
+                game,
+                "map_not_ready",
+                "时间系统锁定时未能退回主页面",
+                evidence_label="overworld_v2_time_exit_failed",
+            )
+        await clear_quest(game)
+    await safe_abort(
+        game,
+        "overworld_v2_time_sync_failed",
+        "在任务系统取消追踪后时间系统仍锁定",
+        evidence_label="overworld_v2_time_failed",
+        state={"locked": True},
+    )
+
+
 async def stage_set_camp_time(
     game, *, target_hour: int = 10, weather: str | None = None, daylight=False
 ) -> dict:
@@ -392,13 +452,7 @@ async def stage_set_camp_time(
         f"v2 时间同步：打开手机时间系统，调整至 {target_hour:02d}:00"
         + (f"（{weather}）" if weather else ""),
     )
-    if not await game.find("时间系统", TIME_TITLE_ROI, contains=True, fresh=True):
-        clock_app = await game.find("时间系统", PHONE_MENU_ROI, contains=True, fresh=False)
-        if not clock_app:
-            await game.phone()
-            clock_app = await game.wait_text("时间系统", PHONE_MENU_ROI, contains=True, timeout=8)
-        await game.tap(clock_app.x, clock_app.y - 0.06, settle=0.9)
-        await game.wait_text("时间系统", TIME_TITLE_ROI, contains=True, timeout=8)
+    await _ensure_clock_unlocked(game)
 
     if weather:
         weather_hit = await game.find(weather, (0.15, 0.82, 0.56, 0.14), contains=True, fresh=True)
@@ -425,6 +479,11 @@ async def stage_set_camp_time(
     for _ in range(10):
         if _within_target(observed_time):
             break
+        if observed_time is None and await _time_clock_locked(game):
+            await _log(game, "调时中时间系统提示任务时间已锁定，退回任务系统取消追踪后重试")
+            await _ensure_clock_unlocked(game)
+            observed_time = parse_time_display(await game.texts(TIME_DIAL_OCR_ROI, fresh=True))
+            continue
         if observed_time is not None:
             current_hour = observed_time[0] + observed_time[1] / 60.0
             cw_hours = (target_hour - current_hour) % 24.0
@@ -537,7 +596,46 @@ STAR_TO_STEALTH_SECONDS = 17.0
 # Calibrated at the fixed pickup approach: feet immediately right of the dashed stripe.
 PICKUP_ROAD_OFFSET = 3.5
 PICKUP_ROAD_TOLERANCE = 1.0
+FEINIAO_ALIGN_OFFSET = 10.0
+JUMP_ALIGN_OFFSET = 17.0
+JUMP_CORRECTION_INTERVAL = 3
+JUMP_ATTACK_SECONDS = 75.0
+ROAD_ALIGN_OBSERVATIONS = 20
+ROAD_ALIGN_SECONDS = 22.0
+GRASS_STEP_SECONDS = 0.35
 CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
+
+
+async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
+    offset = melee_flag_offset(pixels)
+    initial = offset
+    corrections = []
+    near_prompt = not from_parking and not align_endpoint
+    if not (from_parking or align_endpoint):
+        return pixels, offset, corrections, near_prompt
+    for _ in range(6):
+        if _has_npc_interact(await game.texts(INTERACT_ROI, fresh=True)):
+            near_prompt = True
+            break
+        if offset is None or max(map(abs, offset)) <= FEINIAO_ALIGN_OFFSET:
+            break
+        key = jump_direction(offset, "s")
+        distance = max(map(abs, offset))
+        seconds = min(0.45, max(0.12, (distance - 6) * 0.05))
+        await _log(game, f"距飞鸟旗标 {distance:.1f} 像素，按 {key.upper()} {seconds:.2f} 秒走近")
+        await ctl.hold(key, seconds)
+        corrections.append((key, round(seconds, 2)))
+        pixels = reference(await game.frame(fresh=True))
+        offset = melee_flag_offset(pixels)
+    near_prompt = near_prompt or _has_npc_interact(await game.texts(INTERACT_ROI, fresh=True))
+    if not near_prompt and (offset is None or max(map(abs, offset)) > FEINIAO_ALIGN_OFFSET):
+        await safe_abort(
+            game,
+            "overworld_v2_feiniao_not_aligned",
+            "走近飞鸟后仍未确认交互且旗标偏移超过 10 像素，未开始跳攻",
+            state={"flag_at_walk_end": initial, "steps": corrections, "offset": offset},
+        )
+    return pixels, offset, corrections, near_prompt
 
 
 def jump_direction(offset, previous):
@@ -600,22 +698,16 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
             await safe_abort(game, "overworld_v2_already_wanted", "开始跳攻前已有通缉星")
         corrections = []
         name = pickup_member(game)[1]
-        near_prompt = not from_parking and not align_endpoint
-        approach = {"flag_at_walk_end": melee_flag_offset(pixels)}
-        if from_parking or align_endpoint:
-            near_prompt = align_endpoint and _has_npc_interact(
-                await game.texts(INTERACT_ROI, fresh=True)
-            )
-            offset = approach["flag_at_walk_end"]
-            if not near_prompt and offset is not None and max(map(abs, offset)) > 14:
-                key = jump_direction(offset, "s")
-                seconds = min(0.40, (max(map(abs, offset)) - 10) * 0.04)
-                await ctl.hold(key, seconds)
-                corrections.append((key, round(seconds, 2)))
-                pixels = reference(await game.frame(fresh=True))
-        approach.update(
-            steps=list(corrections), named_interaction=near_prompt, flag_at_attack=melee_flag_offset(pixels)
+        walk_end_flag = melee_flag_offset(pixels)
+        pixels, align_offset, corrections, near_prompt = await _approach_feiniao(
+            game, ctl, pixels, from_parking=from_parking, align_endpoint=align_endpoint
         )
+        approach = {
+            "flag_at_walk_end": walk_end_flag,
+            "steps": list(corrections),
+            "named_interaction": near_prompt,
+            "flag_at_attack": align_offset,
+        }
         await _log(
             game,
             f"近旗补步 {len(corrections)} 次，" + ("已看到飞鸟交互" if near_prompt else "按小地图旗标就位"),
@@ -659,14 +751,14 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
         try:
             next_progress = time.monotonic() + 5
             last_correction_at = -3
-            while not monitor.done() and time.monotonic() - attack_started < 50:
+            while not monitor.done() and time.monotonic() - attack_started < JUMP_ATTACK_SECONDS:
                 if time.monotonic() >= next_progress:
                     await _log(game, f"{name}已跳攻 {count} 次，尚未确认一星，继续攻击")
                     next_progress = time.monotonic() + 5
                 if (
-                    count - last_correction_at >= 3
+                    count - last_correction_at >= JUMP_CORRECTION_INTERVAL
                     and offset is not None
-                    and max(map(abs, offset)) > 17
+                    and max(map(abs, offset)) > JUMP_ALIGN_OFFSET
                 ):
                     key = jump_direction(offset, direction)
                     distance = max(map(abs, offset))
@@ -739,7 +831,7 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
     corrections = 0
     road = None
     aligned = False
-    for observation in range(8):
+    for observation in range(ROAD_ALIGN_OBSERVATIONS):
         frame = await game.frame(fresh=True)
         pixels = reference(frame)
         number = getattr(frame, "video_frames", None)
@@ -750,16 +842,21 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
             ground = cv2.cvtColor(pixels[772:874, 760:1160], cv2.COLOR_BGR2HSV)
             grass = cv2.inRange(ground, (30, 50, 35), (90, 255, 255)).mean() > 110
             error = road[1] - PICKUP_ROAD_OFFSET
-            if abs(error) <= PICKUP_ROAD_TOLERANCE and not grass:
+            if not grass and abs(error) <= PICKUP_ROAD_TOLERANCE:
                 aligned = True
                 break
-        if observation == 7 or time.monotonic() - getattr(game, "police_star_at", road_at) >= 12.5:
+        if observation == ROAD_ALIGN_OBSERVATIONS - 1 or time.monotonic() - getattr(game, "police_star_at", road_at) >= ROAD_ALIGN_SECONDS:
             break
         if road is not None:
-            key = "a" if error > 0 else "d"
-            # On the fixed approach .45 s moved the minimap offset by 2.7 px.
-            seconds = 0.45 if grass else min(0.55, max(0.14, abs(error) * 0.14))
-            await _log(game, f"白线站位偏移 {road[1]:+.1f}，按 {key.upper()} {seconds:.2f} 秒微调")
+            if grass:
+                key = "a"
+                seconds = GRASS_STEP_SECONDS
+                await _log(game, f"脚下仍是草地，按 A {seconds:.2f} 秒跳向路面")
+            else:
+                key = "a" if error > 0 else "d"
+                # On the fixed approach .45 s moved the minimap offset by 2.7 px.
+                seconds = min(0.90, max(0.14, abs(error) * 0.14))
+                await _log(game, f"白线站位偏移 {road[1]:+.1f}，按 {key.upper()} {seconds:.2f} 秒微调")
             await ctl.key_down(key)
             try:
                 if grass:

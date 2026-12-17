@@ -506,7 +506,7 @@ class NativeGame:
         if await self.map_ready():
             return
         await self.dismiss_overlays()
-        await self.wait_map(timeout=6)
+        await self.wait_map(timeout=20)
 
     async def phone(self):
         if await self.phone_menu_open(fresh=True):
