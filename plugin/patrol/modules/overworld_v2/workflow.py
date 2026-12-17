@@ -593,14 +593,20 @@ async def _turn_camera_deg(game, delta_deg: float) -> None:
 
 
 STAR_TO_STEALTH_SECONDS = 17.0
-# Calibrated at the fixed pickup approach: feet immediately right of the dashed stripe.
-PICKUP_ROAD_OFFSET = 3.5
+PICKUP_ROAD_OFFSET = 2.8
 PICKUP_ROAD_TOLERANCE = 1.0
 FEINIAO_ALIGN_OFFSET = 10.0
+FEINIAO_TARGET_ABOVE = 16.0
 JUMP_ALIGN_OFFSET = 17.0
 JUMP_CORRECTION_INTERVAL = 3
 JUMP_ATTACK_SECONDS = 75.0
 CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
+
+
+def feiniao_error(offset):
+    if offset is None:
+        return None
+    return offset[0], offset[1] - FEINIAO_TARGET_ABOVE
 
 
 async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
@@ -610,26 +616,33 @@ async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
     near_prompt = not from_parking and not align_endpoint
     if not (from_parking or align_endpoint):
         return pixels, offset, corrections, near_prompt
-    for _ in range(6):
+    for _ in range(12):
         if _has_npc_interact(await game.texts(INTERACT_ROI, fresh=True)):
             near_prompt = True
             break
-        if offset is None or max(map(abs, offset)) <= FEINIAO_ALIGN_OFFSET:
+        error = feiniao_error(offset)
+        if error is None:
+            await asyncio.sleep(0.12)
+            pixels = reference(await game.frame(fresh=True))
+            offset = melee_flag_offset(pixels)
+            continue
+        if max(map(abs, error)) <= FEINIAO_ALIGN_OFFSET:
             break
-        key = jump_direction(offset, "s")
-        distance = max(map(abs, offset))
-        seconds = min(0.45, max(0.12, (distance - 6) * 0.05))
-        await _log(game, f"距飞鸟旗标 {distance:.1f} 像素，按 {key.upper()} {seconds:.2f} 秒走近")
+        key = jump_direction(error, "s")
+        distance = max(map(abs, error))
+        seconds = min(0.6, max(0.12, (distance - 6) * 0.05))
+        await _log(game, f"距飞鸟旗标上方就位点 {distance:.1f} 像素，按 {key.upper()} {seconds:.2f} 秒走近")
         await ctl.hold(key, seconds)
         corrections.append((key, round(seconds, 2)))
         pixels = reference(await game.frame(fresh=True))
         offset = melee_flag_offset(pixels)
     near_prompt = near_prompt or _has_npc_interact(await game.texts(INTERACT_ROI, fresh=True))
-    if not near_prompt and (offset is None or max(map(abs, offset)) > FEINIAO_ALIGN_OFFSET):
+    error = feiniao_error(offset)
+    if not near_prompt and (error is None or max(map(abs, error)) > FEINIAO_ALIGN_OFFSET):
         await safe_abort(
             game,
             "overworld_v2_feiniao_not_aligned",
-            "走近飞鸟后仍未确认交互且旗标偏移超过 10 像素，未开始跳攻",
+            "走近飞鸟后仍未确认交互且距旗标上方就位点超过 10 像素，未开始跳攻",
             state={"flag_at_walk_end": initial, "steps": corrections, "offset": offset},
         )
     return pixels, offset, corrections, near_prompt
@@ -752,15 +765,16 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                 if time.monotonic() >= next_progress:
                     await _log(game, f"{name}已跳攻 {count} 次，尚未确认一星，继续攻击")
                     next_progress = time.monotonic() + 5
+                error = feiniao_error(offset)
                 if (
                     count - last_correction_at >= JUMP_CORRECTION_INTERVAL
-                    and offset is not None
-                    and max(map(abs, offset)) > JUMP_ALIGN_OFFSET
+                    and error is not None
+                    and max(map(abs, error)) > JUMP_ALIGN_OFFSET
                 ):
-                    key = jump_direction(offset, direction)
-                    distance = max(map(abs, offset))
+                    key = jump_direction(error, direction)
+                    distance = max(map(abs, error))
                     seconds = min(0.45, (distance - 12) * 0.045)
-                    await _log(game, f"跳攻后偏离旗标，按 {key.upper()} {seconds:.2f} 秒回旗")
+                    await _log(game, f"跳攻后偏离旗标上方就位点，按 {key.upper()} {seconds:.2f} 秒回位")
                     await ctl.key_down(key)
                     try:
                         await asyncio.wait({monitor}, timeout=seconds)
@@ -770,7 +784,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     corrections.append((key, round(seconds, 2)))
                     last_correction_at = count
                     continue
-                direction = jump_direction(offset, direction)
+                direction = jump_direction(error, direction)
                 await ctl.key_down(direction)
                 try:
                     await ctl.hold("Space", 0.06)
@@ -833,7 +847,7 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
     corrections = 0
     road = None
     aligned = False
-    for observation in range(8):
+    for observation in range(12):
         frame = await game.frame(fresh=True)
         pixels = reference(frame)
         number = getattr(frame, "video_frames", None)
@@ -846,12 +860,11 @@ async def _return_from_feiniao(game, token, method, npc, count, stars):
             if abs(error) <= PICKUP_ROAD_TOLERANCE and not grass:
                 aligned = True
                 break
-        if observation == 7 or time.monotonic() - getattr(game, "police_star_at", road_at) >= 12.5:
+        if observation == 11 or time.monotonic() - getattr(game, "police_star_at", road_at) >= 16.0:
             break
         if road is not None:
             key = "a" if error > 0 else "d"
-            # On the fixed approach .45 s moved the minimap offset by 2.7 px.
-            seconds = 0.45 if grass else min(0.55, max(0.14, abs(error) * 0.14))
+            seconds = 0.45 if grass else min(0.55, max(0.14, abs(error) * 0.17))
             await _log(game, f"白线站位偏移 {road[1]:+.1f}，按 {key.upper()} {seconds:.2f} 秒微调")
             await ctl.key_down(key)
             try:

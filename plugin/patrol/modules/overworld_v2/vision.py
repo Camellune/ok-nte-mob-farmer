@@ -291,15 +291,13 @@ def _melee_ring():
 
 
 def melee_offset(origin, corner):
-    # The near flag is obscured by the player arrow. Register stationary road geometry
-    # around it to the exact frame where the named NPC interaction was visible.
     result = cv2.matchTemplate(
-        melee_minimap(corner), origin[30:141, 30:141], cv2.TM_CCORR_NORMED, mask=_melee_ring()
+        melee_minimap(corner), origin[47:158, 48:159], cv2.TM_CCORR_NORMED, mask=_melee_ring()
     )
     _, score, _, (x, y) = cv2.minMaxLoc(result)
     if not 0.86 <= score <= 1.001:
         return None
-    return x - 30, y - 30
+    return x - 48, y - 47
 
 
 def wanted_from_corner(ref, banner_hits=()):
@@ -716,27 +714,34 @@ def stealth_ready(pixels):
     return cv2.minMaxLoc(cv2.matchTemplate(roi, icon, cv2.TM_CCOEFF_NORMED))[1] >= 0.80
 
 
+MINIMAP_CENTER = (174, 155)
+
+
+def _minimap_blob(mask, min_area):
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    if count <= 1:
+        return None
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[best, cv2.CC_STAT_AREA] < min_area:
+        return None
+    return float(centroids[best][0]), float(centroids[best][1]), int(stats[best, cv2.CC_STAT_AREA])
+
+
 def feiniao_standing_offset(pixels):
     return melee_offset(_scene_template("feiniao_melee_minimap.png"), pixels)
 
 
 def melee_flag_offset(pixels, *, attack_side=False):
-    """Offset to the flag, or to the road-facing side used for direct jump attacks."""
-    hsv = cv2.cvtColor(pixels[88:189, 106:207], cv2.COLOR_BGR2HSV)
-    yy, xx = np.ogrid[-50:51, -50:51]
-    arrow = cv2.inRange(hsv, (13, 60, 160), (45, 255, 255))
-    ay, ax = np.nonzero((arrow > 0) & (xx * xx + yy * yy <= 17**2))
-    pink = cv2.inRange(hsv, (140, 80, 70), (178, 255, 255))
-    fy, fx = np.nonzero((pink > 0) & (xx * xx + yy * yy <= 45**2))
-    if ax.size < 20 or fx.size < 8:
-        # When the arrow hides the flag, use the registered melee standing spot.
+    cx, cy = MINIMAP_CENTER
+    hsv = cv2.cvtColor(pixels[cy - 50 : cy + 51, cx - 50 : cx + 51], cv2.COLOR_BGR2HSV)
+    arrow = _minimap_blob(cv2.inRange(hsv, (13, 60, 160), (45, 255, 255)), 80)
+    pink = _minimap_blob(cv2.inRange(hsv, (140, 80, 70), (178, 255, 255)), 8)
+    if arrow is None or pink is None:
         return None if attack_side else feiniao_standing_offset(pixels)
-    dx, dy = float(fx.mean() - ax.mean()), float(fy.mean() - ay.mean())
+    dx, dy = pink[0] - 50.0, pink[1] - 50.0
     if attack_side:
-        # Two one-star frames put the flag 7–9 px west. The interaction also
-        # shows 8 px EAST of the arrow after walking right past the NPC.
         return dx + 8.0, dy + 2.0
-    if fx.size < 115 and math.hypot(dx, dy) <= 10:
+    if pink[2] < 115 and math.hypot(dx, dy) <= 10:
         return (0.0, 0.0)
     return dx, dy
 
@@ -1661,14 +1666,15 @@ def vehicle_minimap_fix(pixels, prior, *, radius=0.14, allow_low_contrast=False)
 def road_cross_section(pixels):
     """Eastbound road axis, signed centerline offset, and half-width at the player."""
     mini = cv2.cvtColor(pixels[55:221, 73:239], cv2.COLOR_BGR2HSV)
+    cx, cy = MINIMAP_CENTER[0] - 73, MINIMAP_CENTER[1] - 55
     centers = []
-    for x in (34, 39, 44, 49, 112, 117, 122, 127):
+    for x in (cx - 49, cx - 44, cx - 39, cx - 34, cx + 34, cx + 39, cx + 44, cx + 49):
         mask = (mini[:, x, 1] < 65) & (mini[:, x, 2] > 44) & (mini[:, x, 2] < 150)
         edges = np.diff(np.r_[False, mask, False].astype(int))
         spans = [
             ((a + b) / 2, (b - a) / 2)
             for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1))
-            if 8 <= b - a <= 31 and abs((a + b) / 2 - 83) < 78
+            if 8 <= b - a <= 31 and abs((a + b) / 2 - cy) < 78
         ]
         if len(spans) == 1:
             centers.append((x, *spans[0]))
@@ -1680,7 +1686,7 @@ def road_cross_section(pixels):
         return None
     return (
         90 + math.degrees(math.atan(slope)),
-        float(slope * 83 + intercept - 83),
+        float(slope * cx + intercept - cy),
         float(np.median(widths)),
     )
 

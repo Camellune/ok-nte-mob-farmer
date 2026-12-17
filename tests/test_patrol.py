@@ -604,7 +604,7 @@ class _ApproachCtl:
 async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
     game = _ApproachGame([False, False, False, False], [])
     ctl = _ApproachCtl()
-    offsets = [(22.0, 0.0), (14.0, 0.0), (8.0, 0.0)]
+    offsets = [(22.0, 12.0), (11.0, 22.0), (4.0, 17.0)]
     monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
     monkeypatch.setattr(
         flow, "melee_flag_offset", lambda pixels: offsets[min(int(pixels[0]), len(offsets) - 1)]
@@ -612,10 +612,10 @@ async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
     pixels, offset, corrections, near_prompt = await flow._approach_feiniao(
         game, ctl, np.array([0]), from_parking=True, align_endpoint=False
     )
-    assert offset == (8.0, 0.0)
+    assert offset == (4.0, 17.0)
     assert near_prompt is False
-    assert corrections == [("s", 0.45), ("s", 0.4)]
-    assert ctl.holds == [("s", 0.45), ("s", 0.4)]
+    assert corrections == [("s", 0.6), ("s", 0.25)]
+    assert ctl.holds == [("s", 0.6), ("s", 0.25)]
 
 
 async def test_feiniao_approach_stops_when_interaction_prompt_seen(monkeypatch):
@@ -643,11 +643,11 @@ async def test_feiniao_approach_aborts_when_never_aligned(monkeypatch):
         await flow._approach_feiniao(
             game, ctl, np.array([0]), from_parking=True, align_endpoint=False
         )
-    assert len(ctl.holds) == 6
+    assert len(ctl.holds) == 12
     assert abort.await_args.args[1] == "overworld_v2_feiniao_not_aligned"
     state = abort.await_args.kwargs["state"]
     assert state["offset"] == (30.0, 0.0)
-    assert len(state["steps"]) == 6
+    assert len(state["steps"]) == 12
 
 
 class _RoadCtl:
@@ -751,6 +751,6 @@ def test_road_cross_section_accepts_road_far_below_center():
     frame[55 + 108 : 55 + 133, 73 + 20 : 73 + 146] = (100, 100, 100)
     section = vision.road_cross_section(frame)
     assert section is not None
-    assert section[1] == pytest.approx(37.0, abs=0.5)
+    assert section[1] == pytest.approx(20.5, abs=0.5)
 
 
