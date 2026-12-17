@@ -648,3 +648,94 @@ async def test_feiniao_approach_aborts_when_never_aligned(monkeypatch):
     state = abort.await_args.kwargs["state"]
     assert state["offset"] == (30.0, 0.0)
     assert len(state["steps"]) == 6
+
+
+class _RoadCtl:
+    def __init__(self):
+        self.holds = []
+        self.steps = []
+
+    async def hold(self, key, seconds):
+        self.holds.append((key, round(seconds, 2)))
+
+    async def key_down(self, key):
+        self.steps.append(("down", key))
+
+    async def key_up(self, key):
+        self.steps.append(("up", key))
+
+    async def release(self):
+        pass
+
+
+class _RoadGame:
+    def __init__(self, frames):
+        self.frames = list(frames)
+        self.index = 0
+        self.logs = []
+        self.ctx = SimpleNamespace(log=self.logs.append)
+        self.input = _RoadCtl()
+
+    async def frame(self, fresh=False):
+        item = self.frames[min(self.index, len(self.frames) - 1)]
+        self.index += 1
+        return SimpleNamespace(pixels=item, video_frames=self.index)
+
+    async def capture_evidence(self, name, frame=None, required=False):
+        return "frame.jpg"
+
+
+def _road_patches(monkeypatch):
+    monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
+    monkeypatch.setattr(flow, "road_geometry", lambda pixels: pixels["road"])
+    monkeypatch.setattr(flow, "ground_is_grass", lambda pixels: pixels["grass"])
+
+
+async def test_return_road_fine_tunes_when_star_already_on_road(monkeypatch):
+    _road_patches(monkeypatch)
+    game = _RoadGame(
+        [
+            {"road": None, "grass": False},
+            {"road": (90.0, 37.5), "grass": False},
+            {"road": (90.0, 32.9), "grass": False},
+            {"road": (90.0, 3.2), "grass": False},
+        ]
+    )
+    result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
+    assert result["at_road"] is True
+    assert result["road_offset"] == 3.2
+    assert game.input.holds == [("a", 0.9), ("a", 0.9)]
+    assert game.input.steps == []
+
+
+async def test_return_road_from_grass_walks_toward_road_by_offset_sign(monkeypatch):
+    _road_patches(monkeypatch)
+    game = _RoadGame(
+        [
+            {"road": None, "grass": False},
+            {"road": (90.0, -12.4), "grass": True},
+            {"road": (90.0, -8.1), "grass": True},
+            {"road": (90.0, 3.4), "grass": False},
+        ]
+    )
+    result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
+    assert result["at_road"] is True
+    assert game.input.steps == [("down", "d"), ("up", "d"), ("down", "d"), ("up", "d")]
+    assert game.input.holds == [("Space", 0.08), ("Space", 0.08)]
+    assert all(line.startswith("脚下仍是草地，按 D") for line in game.logs if "草地" in line)
+
+
+async def test_return_road_waits_for_road_reading_before_walking(monkeypatch):
+    _road_patches(monkeypatch)
+    game = _RoadGame(
+        [
+            {"road": None, "grass": False},
+            {"road": None, "grass": True},
+            {"road": None, "grass": True},
+            {"road": (90.0, 3.4), "grass": False},
+        ]
+    )
+    result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
+    assert result["at_road"] is True
+    assert game.input.holds == []
+    assert game.input.steps == []
