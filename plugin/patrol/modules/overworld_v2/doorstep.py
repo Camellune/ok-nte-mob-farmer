@@ -141,7 +141,8 @@ def _course(stage, point, heading):
     if stage == "帐篷西侧向北":
         return stage, 0.0, 46.0
     if point[1] > 1.125:
-        return stage, bearing_deg(point, _slope_aim(point)), 43.0 if point[0] >= 0.405 else 54.0
+        bend_speed = 40.0 if point[0] >= 0.38 or point[1] <= 1.19 else 54.0
+        return stage, bearing_deg(point, _slope_aim(point)), bend_speed
     ahead = point[1] - DOORSTEP.point[1]
     return "门前", bearing_deg(point, _slope_aim(point)), min(35.0, max(9.0, ahead * 300.0))
 
@@ -322,9 +323,10 @@ async def _drive_slope(game, launch):
             keys = set()
             if steer is not None:
                 keys.add(steer)
+            brake_margin = 8.0 if stage in ("上坡", "门前") else 13.0
             if speed < desired_speed or ("w" in ctl.held and speed < desired_speed + 3.0):
                 keys.add("w")
-            elif speed >= desired_speed + 13.0:
+            elif speed >= desired_speed + brake_margin:
                 keys.add("Space")
             for key in sorted(ctl.held - keys):
                 await ctl.key_up(key)

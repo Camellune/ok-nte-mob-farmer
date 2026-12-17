@@ -32,9 +32,11 @@ def test_upper_hill_turns_north_before_the_tree_seen_in_round_16():
     from plugin.patrol.modules.overworld_v2 import doorstep
 
     _, aim, speed = doorstep._course("上坡", (0.439, 1.132), 72.0)
-    assert aim < 65.0 and speed == 43.0
+    assert aim < 65.0 and speed == 40.0
     _, _, lower_speed = doorstep._course("上坡", (0.352, 1.183), 65.0)
-    assert lower_speed == 54.0
+    assert lower_speed == 40.0
+    _, _, early_speed = doorstep._course("上坡", (0.300, 1.250), 65.0)
+    assert early_speed == 54.0
 
 
 def test_gate_bend_leaves_room_on_both_sides_of_the_successful_line():
