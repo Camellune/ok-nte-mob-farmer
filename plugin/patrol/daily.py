@@ -168,6 +168,47 @@ class Registration:
             delattr(self.routine, _BINDING)
 
 
+def following_tasks(task):
+    if task is None:
+        return []
+    daily = getattr(task, "_daily", None)
+    routine = getattr(daily, "routine", None) if daily is not None else None
+    if routine is None or getattr(routine, "_active_routine_task", None) is not task:
+        return []
+    normalize = getattr(routine, "normalize_items", None)
+    if not callable(normalize):
+        return []
+    try:
+        items = normalize()
+    except Exception:
+        return []
+    index = next(
+        (i for i, item in enumerate(items) if isinstance(item, dict) and item.get("id") == ROW),
+        -1,
+    )
+    if index < 0:
+        return []
+    status = getattr(routine, "task_status", None)
+    pending = status.get("pending") if isinstance(status, dict) else None
+    remaining = set(pending) if isinstance(pending, list) else None
+    lookup = getattr(routine, "task_for_id", None)
+    out = []
+    for item in items[index + 1 :]:
+        if not isinstance(item, dict) or not item.get("enabled"):
+            continue
+        task_id = item.get("id")
+        if remaining is not None and task_id not in remaining:
+            continue
+        if callable(lookup):
+            try:
+                if lookup(task_id) is None:
+                    continue
+            except Exception:
+                pass
+        out.append(task_id)
+    return out
+
+
 def register(task):
     module = import_module(HOST_MODULE)
     routine = task.get_task_by_class(module.DailyRoutineTask)

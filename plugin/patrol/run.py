@@ -3,7 +3,9 @@
 import asyncio
 
 from . import detector
+from .daily import following_tasks
 from .errors import Stopped, TaskError
+from .home import go_home
 from .modules.overworld_v2 import workflow as flow
 from .modules.overworld_v2.doorstep import DOORSTEP_ROUTE, drive_to_doorstep
 from .modules.overworld_v2.parking import DOORSTEP
@@ -77,7 +79,27 @@ async def execute(game):
             if restored is not None:
                 attempt["party_restore"] = restored
                 run.flush()
+            await finish_after_success(game, run, attempt)
             return summary
+
+
+async def finish_after_success(game, run, attempt):
+    following = following_tasks(getattr(game, "task", None))
+    if following:
+        attempt["home"] = {"skipped": True, "following": following}
+        await _log(game, f"后续还有 {len(following)} 项日常任务，原地停留")
+        run.flush()
+        return
+    try:
+        result = await go_home(game)
+    except TaskError as error:
+        attempt["home"] = {"ok": False, "error": error.code, "message": error.message}
+        await _log(game, f"传送回家未完成：{error.message}")
+        run.flush()
+        return
+    attempt["home"] = result
+    await _log(game, f"已传送回家（第 {result['house_row']} 张房产）")
+    run.flush()
 
 
 def _can_retry(game, error, boarded):

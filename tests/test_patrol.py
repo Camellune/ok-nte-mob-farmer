@@ -65,6 +65,9 @@ async def test_selected_endpoints_and_final_receipt(tmp_path, monkeypatch, mode,
         return do
 
     monkeypatch.setattr(run, "verify_machine", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        run, "go_home", AsyncMock(return_value={"ok": True, "house_row": 1, "arrival": "confirmed"})
+    )
     party = {"team_slot": 6, "slot": 2, "name": "残虹"}
     monkeypatch.setattr(
         flow, "stage_prepare", stage("booth", {"party_selection": party, "phone": "active"})
@@ -298,6 +301,9 @@ def _fail_until(monkeypatch, code, message, failures, *, boarded=True):
 
     monkeypatch.setattr(run, "verify_machine", AsyncMock(return_value=None))
     monkeypatch.setattr(run, "one_round", one_round)
+    monkeypatch.setattr(
+        run, "go_home", AsyncMock(return_value={"ok": True, "house_row": 1, "arrival": "confirmed"})
+    )
     return calls
 
 
@@ -463,9 +469,13 @@ async def test_successful_round_restores_original_party(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "one_round", one_round)
     restore = AsyncMock(return_value={"restored": True, "team_slot": 2})
     monkeypatch.setattr(flow, "restore_original_party", restore)
+    home = AsyncMock(return_value={"ok": True, "house_row": 1, "arrival": "confirmed"})
+    monkeypatch.setattr(run, "go_home", home)
     assert await run.execute(game) == "完成"
     restore.assert_awaited_once_with(game)
+    home.assert_awaited_once_with(game)
     assert game.ctx.data["attempts"][0]["party_restore"] == {"restored": True, "team_slot": 2}
+    assert game.ctx.data["attempts"][0]["home"] == {"ok": True, "house_row": 1, "arrival": "confirmed"}
 
 
 async def test_failed_round_does_not_restore_original_party(tmp_path, monkeypatch):
