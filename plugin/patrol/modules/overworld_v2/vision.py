@@ -741,28 +741,6 @@ def melee_flag_offset(pixels, *, attack_side=False):
     return dx, dy
 
 
-def melee_heading(pixels):
-    shape = getattr(pixels, "shape", None)
-    if shape is None or len(shape) != 3 or shape[0] < 225 or shape[1] < 243:
-        return None
-    tile = cv2.cvtColor(pixels[51:225, 69:243], cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(tile, (15, 90, 150), (35, 255, 255))
-    total, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
-    if total < 2:
-        return None
-    index = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    if stats[index, cv2.CC_STAT_AREA] < 60:
-        return None
-    ys, xs = np.nonzero(labels == index)
-    cx, cy = xs.mean(), ys.mean()
-    far = int(np.argmax((xs - cx) ** 2 + (ys - cy) ** 2))
-    fx, fy = float(xs[far] - cx), float(ys[far] - cy)
-    length = math.hypot(fx, fy)
-    if length < 4:
-        return None
-    return fx / length, fy / length
-
-
 def highlighted_interaction_y(pixels, hits):
     """Compare the color of the actual OCR option rows, excluding nearby scenery."""
     ranks = []
