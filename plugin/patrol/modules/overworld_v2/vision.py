@@ -715,6 +715,12 @@ def stealth_ready(pixels):
 
 
 MINIMAP_CENTER = (174, 155)
+MINIMAP_BOX = (86, 67, 176, 176)
+
+
+def driving_minimap_gray(pixels):
+    x, y, w, h = MINIMAP_BOX
+    return cv2.cvtColor(pixels[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
 
 
 def _minimap_blob(mask, min_area):
@@ -1548,7 +1554,7 @@ def _vehicle_landmark_offset(mini, name, *, scale=1.0):
 
 def moving_gate_position(pixels):
     """Measure the live driving zoom from the two landmarks while both are off the rim."""
-    mini = cv2.cvtColor(pixels[50:226, 68:244], cv2.COLOR_BGR2GRAY)
+    mini = driving_minimap_gray(pixels)
     flag = _vehicle_landmark_offset(mini, "road_race_flag.png")
     if flag is None:
         return None
@@ -1570,7 +1576,7 @@ def moving_gate_position(pixels):
 
 def south_gate_landmark_position(pixels):
     """Read absolute driving position from a complete south gate minimap icon."""
-    mini = cv2.cvtColor(pixels[50:226, 68:244], cv2.COLOR_BGR2GRAY)
+    mini = driving_minimap_gray(pixels)
     offset = _vehicle_landmark_offset(mini, SOUTH_GATE_LANDMARK)
     if offset is None:
         return None
@@ -1580,7 +1586,7 @@ def south_gate_landmark_position(pixels):
 
 
 def vehicle_landmark_fix(pixels, *, with_name=False):
-    mini = cv2.cvtColor(pixels[50:226, 68:244], cv2.COLOR_BGR2GRAY)
+    mini = driving_minimap_gray(pixels)
     anchors = ((SOUTH_GATE_LANDMARK, (0.5194, 0.9854)), ("road_race_flag.png", (0.273, 1.54)))
     for name, world in anchors:
         offset = _vehicle_landmark_offset(mini, name)
@@ -1596,7 +1602,8 @@ def south_gate_marker_below_arrow(pixels):
     icon = _scene_template("south_gate_icon.png")
     lower = icon[icon.shape[0] // 2 :]
     # At the gate the arrow overlays the top of the marker; search just below it.
-    roi = pixels[143:174, 137:176]
+    cx, cy = MINIMAP_CENTER
+    roi = pixels[cy + 5 : cy + 36, cx - 19 : cx + 20]
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, lower, cv2.TM_CCOEFF_NORMED))
     if score < 0.60:
@@ -1605,8 +1612,8 @@ def south_gate_marker_below_arrow(pixels):
     violet = (b > g + 9) & (r > g + 6) & (b > 47) & (r > 37)
     if np.count_nonzero(violet) < 7:
         return None
-    dx = x + 137 + icon.shape[1] / 2 - 156
-    dy = y + 143 - 138
+    dx = x - 19 + icon.shape[1] / 2
+    dy = y + 5
     return GATE[0] - dx / 230, GATE[1] - dy / 230
 
 

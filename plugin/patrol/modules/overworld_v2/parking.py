@@ -14,6 +14,7 @@ from .vehicle_control import (
     vehicle_map_fix,
 )
 from .vision import (
+    MINIMAP_CENTER,
     SOUTH_GATE_LANDMARK,
     gate_minimap_translation,
     south_gate_landmark_position,
@@ -195,7 +196,7 @@ def steering_move(
 
 
 def _parking_minimap(pixels):
-    bearing = arrow(pixels, (156, 138), refine_north=True)
+    bearing = arrow(pixels, MINIMAP_CENTER, refine_north=True)
     if bearing is None:
         return None
     gate_position = south_gate_landmark_position(pixels)

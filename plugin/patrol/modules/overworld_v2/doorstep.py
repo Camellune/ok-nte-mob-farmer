@@ -22,9 +22,11 @@ from .vehicle_control import (
     vehicle_map_fix,
 )
 from .vision import (
+    MINIMAP_BOX,
     SOUTH_GATE_LANDMARK,
     _vehicle_landmark_offset,
     cruiser_speed_band,
+    driving_minimap_gray,
     moving_gate_position,
     police_driver_meter,
 )
@@ -51,7 +53,7 @@ MAP_UNITS_PER_KMH_SECOND = 0.00084
 # The arrow covers the gate icon on the final straight. At a .013 margin the
 # third drive's stopped world map still placed the car .0078 inside the target.
 DOORSTEP_BRAKE_MARGIN = 0.019
-MINIMAP = (68, 50, 176, 176)
+MINIMAP = MINIMAP_BOX
 METER = (830, 940, 214, 72)
 
 
@@ -103,7 +105,7 @@ def _position_fix(pixels, speed):
     paired = moving_gate_position(pixels)
     if paired is not None:
         return paired
-    mini = cv2.cvtColor(pixels[50:226, 68:244], cv2.COLOR_BGR2GRAY)
+    mini = driving_minimap_gray(pixels)
     # The moving map zooms out. The manual run measured 177 px/unit at 72 km/h.
     scale = max(177.0, 230.0 - max(0.0, speed - 20.0) * 1.02)
     for name, center in ((SOUTH_GATE_LANDMARK, (0.5240, 1.0033)), ("road_race_flag.png", (0.273, 1.54))):
@@ -113,6 +115,16 @@ def _position_fix(pixels, speed):
         if offset is not None:
             return center[0] - offset[0] / scale, center[1] - offset[1] / scale
     return None
+
+
+def _position_fix_ok(fix, point, previous, now, speed):
+    if distance(point, fix) > 0.14:
+        return False
+    if previous is None:
+        return True
+    last_fix, last_at = previous
+    budget = max(0.05, speed * MAP_UNITS_PER_KMH_SECOND * max(0.0, now - last_at) * 1.25 + 0.005)
+    return distance(last_fix, fix) <= budget
 
 
 def _course(stage, point, heading):
@@ -196,6 +208,7 @@ async def _drive_slope(game, launch):
     peak = 0
     stage = "公路直行"
     started = previous = last_yaw = last_speed = last_log = time.monotonic()
+    fix_seen = None
     last_moving = started
     last_driver = started
     recovered_obstacles = set()
@@ -237,7 +250,8 @@ async def _drive_slope(game, launch):
             step = speed * MAP_UNITS_PER_KMH_SECOND * dt
             point = point[0] + math.sin(yaw) * step, point[1] - math.cos(yaw) * step
             fix = _position_fix(pixels, speed)
-            if fix is not None and distance(point, fix) <= 0.14:
+            if fix is not None and _position_fix_ok(fix, point, fix_seen, now, speed):
+                fix_seen = fix, now
                 # Smooth single-pixel icon quantization across steering samples.
                 point = tuple(a + 0.35 * (b - a) for a, b in zip(point, fix))
             stage, aim, desired_speed = _course(stage, point, heading)
@@ -277,6 +291,7 @@ async def _drive_slope(game, launch):
                     settled = await _back_from_slope_tree(game)
                     if settled is not None:
                         point, heading = settled
+                        fix_seen = None
                         speed = 0.0
                         previous = last_moving = last_driver = last_yaw = last_speed = time.monotonic()
                         continue

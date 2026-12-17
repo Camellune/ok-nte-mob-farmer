@@ -11,10 +11,12 @@ from ...errors import TaskError
 from ..overworld.overworld_navigation import map_zoom_controls, reference
 from .routes import GATE, Point, RouteLeg, angle_diff_deg, distance
 from .vision import (
+    MINIMAP_CENTER,
     centered_road_map_fix,
     cruiser_speed_band,
     detect_wanted_state,
     driver_damage_number,
+    driving_minimap_gray,
     large_cruiser_hit,
     south_gate_map_fix,
     stopped_police_meter,
@@ -346,7 +348,7 @@ async def vehicle_map_fix(game):
 
 
 def _driving_minimap(pixels):
-    return cv2.cvtColor(pixels[50:226, 68:244], cv2.COLOR_BGR2GRAY)
+    return driving_minimap_gray(pixels)
 
 
 def launch_reference(pixels, pose):
@@ -354,7 +356,7 @@ def launch_reference(pixels, pose):
     from ..overworld.overworld_patrol import arrow
 
     mini = _driving_minimap(pixels)
-    yaw = arrow(pixels, (156, 138))
+    yaw = arrow(pixels, MINIMAP_CENTER)
     bias = angle_diff_deg(pose[1], math.degrees(yaw)) if yaw is not None else 0.0
     return pose, mini, bias
 
@@ -370,7 +372,7 @@ async def set_patrol_reference(game, position, heading):
     game.patrol_last_pose_at = None
     for _ in range(8):
         pixels = reference(await game.frame(fresh=True))
-        if stopped_police_meter(pixels) and arrow(pixels, (156, 138)) is not None:
+        if stopped_police_meter(pixels) and arrow(pixels, MINIMAP_CENTER) is not None:
             _, game.gate_previous_mini, game.gate_heading_bias = launch_reference(
                 pixels, (position, heading)
             )
@@ -406,7 +408,7 @@ def _roadside_pose(pixels):
         or vehicle_minimap_fix(pixels, (0.28, 1.56), radius=0.19)
         or vehicle_minimap_fix(pixels, (0.573, 1.520), radius=0.16)
     )
-    chassis = arrow(pixels, (156, 138))
+    chassis = arrow(pixels, MINIMAP_CENTER)
     if point is not None and chassis is not None:
         return point, math.degrees(chassis) % 360
     return None

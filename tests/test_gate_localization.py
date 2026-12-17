@@ -9,12 +9,22 @@ from plugin.patrol.modules.overworld_v2.vision import gate_minimap_translation, 
 
 def test_two_icons_calibrate_high_speed_zoom_in_manual_drive():
     mini = cv2.imread(str(Path(__file__).parent / "fixtures/overworld_v2/gate_moving_minimap.png"))
-    frame = np.zeros((226, 244, 3), np.uint8)
-    frame[50:226, 68:244] = mini
+    frame = np.zeros((243, 262, 3), np.uint8)
+    frame[67:243, 86:262] = mini
     # Flag at (-33, +52), gate at (+12, -43), equivalent to about 177 px per map unit.
     assert moving_gate_position(frame) == pytest.approx((0.459, 1.249), abs=0.005)
-    frame[50:226, 68:244] = cv2.flip(mini, 1)
+    frame[67:243, 86:262] = cv2.flip(mini, 1)
     assert moving_gate_position(frame) is None
+
+
+def test_position_fix_budget_rejects_single_frame_jump():
+    from plugin.patrol.modules.overworld_v2.doorstep import _position_fix_ok
+
+    previous = ((0.270, 1.259), 10.0)
+    assert not _position_fix_ok((0.281, 1.185), (0.270, 1.259), previous, 10.8, 61.0)
+    assert _position_fix_ok((0.271, 1.222), (0.270, 1.259), previous, 10.8, 61.0)
+    assert _position_fix_ok((0.281, 1.185), (0.275, 1.210), previous, 12.0, 61.0)
+    assert not _position_fix_ok((0.400, 1.185), (0.275, 1.210), previous, 10.8, 61.0)
 
 
 def test_registration_agrees_with_two_parked_world_map_positions():

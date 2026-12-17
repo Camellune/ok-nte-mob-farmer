@@ -51,7 +51,7 @@ from .routes import (
     segment_progress,
 )
 from .speed_control import dashboard_kmh
-from .vehicle_control import _brake_to_rest, vehicle_map_fix
+from .vehicle_control import _brake_to_rest, _driving_minimap, vehicle_map_fix
 from .vision import (
     DRIVE_HELP_ROI,
     cruiser_speed_band,
@@ -353,7 +353,7 @@ class CampCar:
         stop = {"leg": leg.index, "waypoint": index, "stopped_utc_epoch": time.time()}
         if leg.points[index] in CAMP_REVERSE_BAYS:
             stop["maneuver"] = "reverse"
-        gray = cv2.cvtColor(parked[50:226, 68:244], cv2.COLOR_BGR2GRAY)
+        gray = _driving_minimap(parked)
         step = (
             vehicle_minimap_step(self.gray, gray, patrol=True, allow_sparse=True)
             if self.gray is not None
