@@ -89,9 +89,9 @@ async def test_car_in_front_is_seen_before_any_turn(road, monkeypatch):
     car = vision.PoliceCarDetection((0.65, 0.54), (0.50, 0.37, 0.30, 0.34), 10.5, 0.102, 0.48, 0, 0, 0)
     monkeypatch.setattr(flow, "detect_wanted_state", lambda _: SimpleNamespace(active=True))
     monkeypatch.setattr(flow, "find_cruiser", lambda *_: car)
-    road.police_allow_stealth = False
+    monkeypatch.setattr(flow, "STAR_TO_STEALTH_SECONDS", 0.05)
     result = await flow.stage_observe_stealth(road)
-    assert result["direct_approach_box"] == car.bbox
+    assert result["g_count"] == 1 and result["pre_g_box"] == car.bbox
     assert road.police_scout_lock[0] is car and road.police_search_side == 1
     road.input.move_relative.assert_not_awaited()
 

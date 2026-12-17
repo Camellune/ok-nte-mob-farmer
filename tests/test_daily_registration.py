@@ -189,10 +189,10 @@ class DailyRegistrationTests(unittest.TestCase):
         self.assertTrue(item["enabled"])
 
     def test_registration_keeps_routine_settings(self):
-        self.routine.routine_task_configs[ROW] = {"出场角色": "2 号位"}
+        self.routine.routine_task_configs[ROW] = {"统计素材": False}
         registration = Registration(self.module, self.routine, self.task)
         try:
-            self.assertEqual(self.routine.routine_task_configs[ROW], {"出场角色": "2 号位"})
+            self.assertEqual(self.routine.routine_task_configs[ROW], {"统计素材": False})
         finally:
             registration.close()
 

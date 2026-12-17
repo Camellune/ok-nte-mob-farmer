@@ -18,7 +18,6 @@ from ...common.party import (
     enable_selected,
     focus_preset,
     open_party,
-    prepare_combat_party,
     read_party,
 )
 from ...common.visual import GameFrame, normalized_text
@@ -153,10 +152,6 @@ def pickup_member(game):
     return getattr(game, "police_pickup_member", None) or (1, "残虹")
 
 
-def uses_pickup_stealth(game):
-    return pickup_member(game)[1] == "残虹" and getattr(game, "police_allow_stealth", True)
-
-
 async def select_pickup_member(game):
     slot, name = pickup_member(game)
     for attempt in range(3):
@@ -172,67 +167,126 @@ def canhong_slot(members):
     return next((index for index, name in enumerate(members, 1) if name == "残虹"), None)
 
 
-async def verify_canhong_party(game, settings):
+async def verify_canhong_party(game):
     state = await open_party(game)
-    current = [state.slot] if state.active and state.slot else []
-    if settings.team_slot:
-        presets = [settings.team_slot]
-    elif settings.auto_find:
-        presets = list(dict.fromkeys([*current, *range(1, len(SLOT_Y) + 1)]))
-    else:
-        presets = current
     observed = {}
+    original = getattr(game, "police_original_party", None)
+    game.police_original_party = original
+    recorded_original = False
+    party = None
+    member = None
     try:
-        for slot in presets:
-            state = await focus_preset(game, slot)
+        pending = list(range(1, len(SLOT_Y) + 1))
+        if state.slot:
             try:
-                party = await read_party(game, require_full=False, require_active=state.active, slot=slot)
+                current = await read_party(
+                    game, require_full=False, require_active=state.active, slot=state.slot
+                )
             except TaskError as error:
                 if error.code not in {"combat_party_unreadable", "party_members_unreadable"}:
                     raise
-                continue
-            observed[slot] = party["members"]
-            member = canhong_slot(party["members"])
-            if member is None:
-                continue
-            if not state.active:
-                await enable_selected(game, state)
-                party = await read_party(game, require_full=False, require_active=True, slot=slot)
-                member = canhong_slot(party["members"])
-                if member is None:
-                    await safe_abort(
-                        game,
-                        "overworld_v2_canhong_mismatch",
-                        f"启用第 {slot} 队后未确认残虹",
-                        state={"party": party},
+            else:
+                observed[state.slot] = current["members"]
+                member = canhong_slot(current["members"])
+                if member is not None:
+                    if not state.active:
+                        await enable_selected(game, state)
+                        current = await read_party(
+                            game, require_full=False, require_active=True, slot=state.slot
+                        )
+                        member = canhong_slot(current["members"])
+                        if member is None:
+                            await safe_abort(
+                                game,
+                                "overworld_v2_canhong_mismatch",
+                                f"启用第 {state.slot} 队后未确认残虹",
+                                state={"party": current},
+                            )
+                    party = current
+                else:
+                    if original is None:
+                        original = {"team_slot": state.slot, "members": current["members"]}
+                        game.police_original_party = original
+                        recorded_original = True
+                    pending = [slot for slot in pending if slot != state.slot]
+        if party is None:
+            for slot in pending:
+                state = await focus_preset(game, slot)
+                try:
+                    found = await read_party(
+                        game, require_full=False, require_active=state.active, slot=slot
                     )
-            await game.capture_evidence("combat_party", fresh=False)
-            break
-        else:
-            target = f"第 {settings.team_slot} 队" if settings.team_slot else "现有编队"
-            await safe_abort(
-                game,
-                "overworld_v2_canhong_mismatch",
-                f"{target}未读到残虹",
-                evidence_label="police_party_mismatch",
-                state={"presets": observed},
-            )
+                except TaskError as error:
+                    if error.code not in {"combat_party_unreadable", "party_members_unreadable"}:
+                        raise
+                    continue
+                observed[slot] = found["members"]
+                member = canhong_slot(found["members"])
+                if member is None:
+                    continue
+                if not state.active:
+                    await enable_selected(game, state)
+                    found = await read_party(game, require_full=False, require_active=True, slot=slot)
+                    member = canhong_slot(found["members"])
+                    if member is None:
+                        await safe_abort(
+                            game,
+                            "overworld_v2_canhong_mismatch",
+                            f"启用第 {slot} 队后未确认残虹",
+                            state={"party": found},
+                        )
+                party = found
+                break
+            else:
+                await safe_abort(
+                    game,
+                    "overworld_v2_canhong_mismatch",
+                    "1–6 队未读到残虹",
+                    evidence_label="police_party_mismatch",
+                    state={"presets": observed, "original": original},
+                )
+        await game.capture_evidence("combat_party", fresh=False)
     except TaskError as error:
         if error.code.startswith(("party_", "combat_party_", "overworld_v2_canhong_")):
             await close_party(game)
         raise
     await close_party(game)
     game.police_pickup_member = member, "残虹"
+    if recorded_original:
+        await _log(
+            game,
+            f"当前第 {original['team_slot']} 队无残虹（{'、'.join(original['members']) or '未读到名字'}），"
+            "已记录，逐队查找 1–6 队",
+        )
     await _log(game, f"已核对第 {party['slot']} 队，{member} 号位残虹")
     return party
 
 
+async def restore_original_party(game):
+    original = getattr(game, "police_original_party", None)
+    if not original:
+        return None
+    slot = original["team_slot"]
+    try:
+        state = await open_party(game)
+        if state.slot != slot:
+            state = await focus_preset(game, slot)
+        await enable_selected(game, state)
+        await close_party(game)
+    except TaskError as error:
+        try:
+            await close_party(game)
+        except TaskError:
+            pass
+        await _log(game, f"切回第 {slot} 队未成功")
+        return {"restored": False, "team_slot": slot, "error": error.code}
+    await _log(game, f"已切回第 {slot} 队并启用")
+    return {"restored": True, "team_slot": slot}
+
+
 async def stage_prepare(game, *, settings) -> dict:
-    """Teleport to the south phone booth, confirm the preset and switch to the field member."""
-    game.police_allow_stealth = settings.has_canhong
-    member_slot = None if settings.has_canhong else settings.member_slot
-    target_slot = "自动识别残虹号位" if settings.has_canhong else f"{settings.member_slot} 号位"
-    await _log(game, f"{settings.start}, 核对编队与 {target_slot}")
+    """Teleport to the south phone booth, confirm the preset and switch to Canhong."""
+    await _log(game, f"{settings.start}, 核对编队与自动识别残虹号位")
     await game.dismiss_reward()
     if await game.find("使用复活道具", (0.25, 0.16, 0.50, 0.16), fresh=True, score=0.90):
         await game.click_text("取消", (0.18, 0.58, 0.36, 0.22), timeout=4)
@@ -266,30 +320,20 @@ async def stage_prepare(game, *, settings) -> dict:
     if phone == "locked":
         return {"detention": detention_info, "phone": phone, "arrival": None}
 
-    if member_slot:
-        party = await prepare_combat_party(game, settings.team_slot, member_slot=member_slot)
-        members = party["members"]
-        if len(members) < member_slot or not members[member_slot - 1]:
-            raise TaskError(
-                "overworld_v2_member_missing",
-                f"第 {party['slot']} 队未读到 {member_slot} 号位角色",
-                details={"party": party},
-            )
-        name = members[member_slot - 1]
-        game.police_pickup_member = member_slot, name
-    else:
-        party = await verify_canhong_party(game, settings)
+    party = await verify_canhong_party(game)
     slot, actor = pickup_member(game)
     members = party.get("members", [])
     canhong_slot = next((i for i, value in enumerate(members, 1) if value == "残虹"), None)
     roster_complete = len(members) == 4 and all(members)
+    original = getattr(game, "police_original_party", None)
     selection = {
         "team_slot": party["slot"],
         "slot": slot,
         "name": actor,
         "canhong_slot": canhong_slot,
         "roster_complete": bool(roster_complete),
-        "stealth": uses_pickup_stealth(game),
+        "stealth": True,
+        "original_party": original,
     }
     game.police_party_selection = selection
     canhong = (
@@ -308,15 +352,8 @@ async def stage_prepare(game, *, settings) -> dict:
         "phone": phone,
         "arrival": "演训场南侧电话亭",
         "party_selection": selection,
+        "original_party": original,
     }
-    if member_slot:
-        result["field_member"] = {
-            "slot": member_slot,
-            "name": name,
-            "scene": await game.capture_evidence(
-                f"police_field_member_{time.time_ns()}", fresh=True, required=True
-            ),
-        }
     if inherited_wanted is not None:
         result["inherited_wanted"] = inherited_wanted
     return result
@@ -535,22 +572,6 @@ async def walk_from_parking(game):
         await ctl.hold(key, seconds)
 
 
-async def close_to_feiniao(game, pixels):
-    steps = []
-    for attempt in range(4):
-        offset = melee_flag_offset(pixels, attack_side=True)
-        if attempt == 3 or offset is None or max(map(abs, offset)) <= 2.5:
-            break
-        key = jump_direction(offset, "w")
-        seconds = min(2.1, (max(map(abs, offset)) - 1) / 6.0)
-        await game.input.hold(key, seconds)
-        steps.append((key, round(seconds, 2)))
-        await asyncio.sleep(0.16)
-        pixels = reference(await game.frame(fresh=True))
-    near = _has_npc_interact(await game.texts((0.56, 0.49, 0.15, 0.15)))
-    return pixels, steps, near
-
-
 async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, align_endpoint=False):
     if method != "npc_attack":
         raise ValueError("警车版仅支持 npc_attack")
@@ -579,28 +600,22 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
             await safe_abort(game, "overworld_v2_already_wanted", "开始跳攻前已有通缉星")
         corrections = []
         name = pickup_member(game)[1]
-        direct = not uses_pickup_stealth(game)
         near_prompt = not from_parking and not align_endpoint
         approach = {"flag_at_walk_end": melee_flag_offset(pixels)}
         if from_parking or align_endpoint:
-            if direct:
-                pixels, corrections, near_prompt = await close_to_feiniao(game, pixels)
-            else:
-                near_prompt = align_endpoint and _has_npc_interact(
-                    await game.texts(INTERACT_ROI, fresh=True)
-                )
-                offset = approach["flag_at_walk_end"]
-                if not near_prompt and offset is not None and max(map(abs, offset)) > 14:
-                    key = jump_direction(offset, "s")
-                    seconds = min(0.40, (max(map(abs, offset)) - 10) * 0.04)
-                    await ctl.hold(key, seconds)
-                    corrections.append((key, round(seconds, 2)))
-                    pixels = reference(await game.frame(fresh=True))
+            near_prompt = align_endpoint and _has_npc_interact(
+                await game.texts(INTERACT_ROI, fresh=True)
+            )
+            offset = approach["flag_at_walk_end"]
+            if not near_prompt and offset is not None and max(map(abs, offset)) > 14:
+                key = jump_direction(offset, "s")
+                seconds = min(0.40, (max(map(abs, offset)) - 10) * 0.04)
+                await ctl.hold(key, seconds)
+                corrections.append((key, round(seconds, 2)))
+                pixels = reference(await game.frame(fresh=True))
         approach.update(
             steps=list(corrections), named_interaction=near_prompt, flag_at_attack=melee_flag_offset(pixels)
         )
-        if direct:
-            approach["scene"] = await game.capture_evidence(f"police_{token}_attack_position", fresh=False)
         await _log(
             game,
             f"近旗补步 {len(corrections)} 次，" + ("已看到飞鸟交互" if near_prompt else "按小地图旗标就位"),
@@ -611,9 +626,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
         source = VideoTileSource(game, capture_key="__ntePoliceJump")
         source.set_extra_regions({"corner": (0, 0, 275, 290)}, include_combat=False)
         origin = melee_minimap(pixels)
-        start_offset = melee_flag_offset(pixels, attack_side=direct) or (0, 0)
-        if direct:
-            approach["attack_side_offset"] = start_offset
+        start_offset = melee_flag_offset(pixels) or (0, 0)
         offset = start_offset
 
         async def watch_star():
@@ -630,7 +643,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     if state.active:
                         game.police_star_at = time.monotonic()
                         return state.stars
-                    offset = melee_flag_offset(corner, attack_side=direct)
+                    offset = melee_flag_offset(corner)
                     if offset is None:
                         drift = melee_offset(origin, corner)
                         offset = (
@@ -653,13 +666,11 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                 if (
                     count - last_correction_at >= 3
                     and offset is not None
-                    and max(map(abs, offset)) > (8 if direct else 17)
+                    and max(map(abs, offset)) > 17
                 ):
                     key = jump_direction(offset, direction)
                     distance = max(map(abs, offset))
-                    seconds = (
-                        min(0.65, (distance - 3) / 6.0) if direct else min(0.45, (distance - 12) * 0.045)
-                    )
+                    seconds = min(0.45, (distance - 12) * 0.045)
                     await _log(game, f"跳攻后偏离旗标，按 {key.upper()} {seconds:.2f} 秒回旗")
                     await ctl.key_down(key)
                     try:
@@ -670,11 +681,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     corrections.append((key, round(seconds, 2)))
                     last_correction_at = count
                     continue
-                direction = (
-                    "w"
-                    if direct and offset is not None and max(map(abs, offset)) <= 2.5
-                    else jump_direction(offset, direction)
-                )
+                direction = jump_direction(offset, direction)
                 await ctl.key_down(direction)
                 try:
                     await ctl.hold("Space", 0.06)
@@ -819,8 +826,7 @@ async def _scan_road_sector(
     # A guardrail or sign can hide the original landmarks halfway through a turn.
     previous = None
     local_motion = 0.0
-    direct = getattr(game, "police_allow_stealth", None) is False
-    recent = deque(maxlen=5 if direct else 3)
+    recent = deque(maxlen=3)
     tracked = None
     road = road_cross_section(before)
     last_cone_turn = None
@@ -858,7 +864,7 @@ async def _scan_road_sector(
             shift = local_motion if step is not None else None
         else:
             local_motion = shift or 0.0
-        if (cruiser is not None or direct) and previous is not None:
+        if cruiser is not None and previous is not None:
             recent.append(previous)
         previous = pixels
         if shift is not None and -side * shift >= min(0.025, degrees * 0.001):
@@ -927,7 +933,6 @@ async def stage_observe_stealth(game):
     pixels = reference(frame)
     party = read_party_vitality(pixels)
     slot, name = pickup_member(game)
-    direct = not uses_pickup_stealth(game)
     if (
         not (detect_wanted_state(pixels).active or (await _wanted_banner(game, pixels)).active)
         or party.active_slot != slot
@@ -946,8 +951,6 @@ async def stage_observe_stealth(game):
                 seen = car
                 game.police_scout_lock = (car, current, captured_at)
                 game.police_search_side = -1 if car.center[0] < 0.5 else 1
-                if direct:
-                    return
             elif seen is None:
                 game.police_search_side = patrol_indicator_side(current) or game.police_search_side
             recent.append(current)
@@ -962,26 +965,12 @@ async def stage_observe_stealth(game):
             done, _ = await asyncio.wait({observer}, timeout=remaining)
             if done:
                 observer.result()
-                if direct:
-                    break
-        if direct:
-            game.police_g_at = None
-        else:
-            game.police_g_at = time.monotonic()
-            await game.input.hold("g", 0.08)
+        game.police_g_at = time.monotonic()
+        await game.input.hold("g", 0.08)
         game.police_approach_hp = party.hp_fraction
     finally:
         observer.cancel()
         await asyncio.gather(observer, return_exceptions=True)
-    if direct:
-        await _log(game, f"{name}从路肩直接靠车，{'已看到警车' if seen else '开始沿路找车'}")
-        return {
-            "pickup_method": "direct",
-            "g_count": 0,
-            "search_camera": "third_person",
-            "field_member": {"slot": slot, "name": name},
-            "direct_approach_box": seen.bbox if seen else None,
-        }
     elapsed = round(game.police_g_at - started, 3)
     await _log(
         game, f"确认一星后 {elapsed:.2f} 秒按 G，{'按 G 前见过警车，先复核原方向' if seen else '开始找车'}"
@@ -1233,7 +1222,6 @@ async def _approach_police_car(game, *, attempts=None, to_camp=False):
     last_g_at = g_at or float("-inf")
     g_recasts = 0
     flank_key = None
-    rear_flank = None
     scan_count = 0
     sweep_widths = 0.0
     first_sweep = True
@@ -1260,7 +1248,6 @@ async def _approach_police_car(game, *, attempts=None, to_camp=False):
     low_cpu = getattr(game.ctx, "ocr_profile", "balanced") == "low_cpu"
     initial_hp = getattr(game, "police_approach_hp", None)
     pickup_slot = pickup_member(game)[0]
-    stealth = uses_pickup_stealth(game)
     game.police_approach_hp = None
     minimum_hp = last_hp = initial_hp
     hp_samples = int(initial_hp is not None)
@@ -1618,8 +1605,7 @@ async def _approach_police_car(game, *, attempts=None, to_camp=False):
                     return result
                 continue
             if (
-                stealth
-                and party.active_slot == pickup_slot
+                party.active_slot == pickup_slot
                 and time.monotonic() - last_g_at >= 2
                 and stealth_ready(pixels)
             ):
@@ -1676,7 +1662,6 @@ async def _approach_police_car(game, *, attempts=None, to_camp=False):
                 continue
             if car is None:
                 pending_motion = None
-                rear_flank = None
                 stalled = 0
                 if last_car is not None and misses == 0:
                     lost += 1
@@ -1832,28 +1817,11 @@ async def _approach_police_car(game, *, attempts=None, to_camp=False):
                 left, top, width, height = car.bbox
                 right = left + width
                 if top + height >= 0.69:
-                    # Direct pickup needs room past the bumper before W can reach the front door.
-                    inset = 0.14 if stealth else 0.025
+                    inset = 0.14
                     if left + inset < 0.5 < right - inset:
                         rear_move = ("a" if 0.5 - left < right - 0.5 else "d", 0.24)
                     elif min(abs(0.5 - left), abs(0.5 - right)) <= 0.14:
-                        rear_move = ("w", 0.62 if not stealth and source is not None else 0.24)
-            if not stealth:
-                if rear_move and rear_move[0] == "w":
-                    rear_flank = ("d" if car.center[0] > 0.5 else "a", elapsed)
-                elif (
-                    clipped_side
-                    and rear_flank
-                    and clipped_side == rear_flank[0]
-                    and elapsed - rear_flank[1] <= 2.2
-                    and rear_move is None
-                ):
-                    # The near rear wheel can fill the frame and hide the plate.
-                    # Continue alongside the same side until the front door appears.
-                    rear_move = ("w", 0.44)
-                    decision["following_rear_wheel"] = True
-                else:
-                    rear_flank = None
+                        rear_move = ("w", 0.24)
             passed_car = False
             if pending_motion is not None:
                 dx = car.center[0] - pending_motion.center[0]
@@ -1959,16 +1927,11 @@ async def _approach_police_car(game, *, attempts=None, to_camp=False):
             if stalled >= 2:
                 # Back clear of the body before changing the approach angle.
                 stalled = 0
-                rear_flank = None
                 if rear_move is None and (clipped_side or last_at_front):
                     side = clipped_side or ("a" if offset < 0 else "d")
                     moves = [("s", 0.40), (side, 0.48)]
                     last_at_front = True
                     decision["around_blocked_bumper"] = side
-                elif rear_move and not stealth:
-                    side = "d" if car.center[0] < 0.5 else "a"
-                    moves = [("s", 0.25), (side, 0.40), ("w", 0.62)]
-                    decision["rear_escape"] = side
                 else:
                     side = "d" if offset > 0 else "a"
                     moves = [("s", 0.32), (side, 0.20), ("w", 0.24)]

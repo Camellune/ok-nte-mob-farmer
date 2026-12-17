@@ -13,7 +13,7 @@ from plugin.patrol.errors import TaskError
 from plugin.patrol.modules.overworld_v2 import vision
 from plugin.patrol.modules.overworld_v2 import workflow as flow
 from plugin.patrol.modules.overworld_v2.driving import CruiseResult
-from plugin.patrol.options import BOARD, CHECK, CURRENT, FULL, GATE, PRESETS, ROAD, SEARCH, Options
+from plugin.patrol.options import BOARD, CHECK, FULL, GATE, ROAD, Options
 from plugin.patrol.report import Run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "overworld_v2"
@@ -142,46 +142,82 @@ async def test_no_driver_confirmed_means_no_cruising(monkeypatch, tmp_path):
     run.drive_to_doorstep.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("team", "visited", "outcome"),
-    [
-        (CURRENT, [3], False),
-        (SEARCH, [3, 1, 2, 4, 5, 6], True),
-        ("第 6 队", [6], True),
-    ],
-)
-async def test_party_search_only_switches_to_verified_slot(monkeypatch, team, visited, outcome):
-    options = Options.testing(team_slot=PRESETS.index(team) + 1 if team in PRESETS else None, auto_find=team == SEARCH, member_slot=2)
+async def test_current_party_with_canhong_is_confirmed_without_scanning(monkeypatch):
+    game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
+    read = AsyncMock(
+        return_value={"slot": 3, "members": ["角色甲", "残虹", "角色丙", "角色丁"]}
+    )
+    focus = AsyncMock()
+    monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(3, True)))
+    monkeypatch.setattr(flow, "focus_preset", focus)
+    monkeypatch.setattr(flow, "read_party", read)
+    monkeypatch.setattr(flow, "enable_selected", AsyncMock())
+    monkeypatch.setattr(flow, "close_party", AsyncMock())
+    party = await flow.verify_canhong_party(game)
+    assert party["slot"] == 3
+    assert game.police_pickup_member == (2, "残虹")
+    assert game.police_original_party is None
+    focus.assert_not_awaited()
+    flow.enable_selected.assert_not_awaited()
+    flow.close_party.assert_awaited_once()
+
+
+async def test_missing_canhong_records_current_party_then_scans_presets(monkeypatch):
     game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
     observed = []
+    current = ["角色甲", "角色乙", "角色丙", "角色丁"]
 
     async def focus(_, slot):
         observed.append(slot)
         return PartyPanel(slot, slot == 3)
 
     async def read(_, slot, **kwargs):
-        return {"slot": slot, "members": ["角色甲", "残虹" if slot == 6 else "角色乙"]}
+        return {"slot": slot, "members": current if slot == 3 else ["角色甲", "残虹"]}
 
     monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(3, True)))
     monkeypatch.setattr(flow, "focus_preset", focus)
     monkeypatch.setattr(flow, "read_party", read)
     monkeypatch.setattr(flow, "enable_selected", AsyncMock())
     monkeypatch.setattr(flow, "close_party", AsyncMock())
-    if outcome:
-        party = await flow.verify_canhong_party(game, options)
-        assert party["slot"] == 6 and game.police_pickup_member == (2, "残虹")
-        flow.enable_selected.assert_awaited_once_with(game, PartyPanel(6, False))
-    else:
-        with pytest.raises(TaskError, match="未读到"):
-            await flow.verify_canhong_party(game, options)
-        flow.enable_selected.assert_not_called()
-    assert observed == visited
+    party = await flow.verify_canhong_party(game)
+    assert party["slot"] == 1 and game.police_pickup_member == (2, "残虹")
+    assert game.police_original_party == {"team_slot": 3, "members": current}
+    assert observed == [1]
+    flow.enable_selected.assert_awaited_once_with(game, PartyPanel(1, False))
+    flow.close_party.assert_awaited_once()
+
+
+async def test_no_canhong_in_any_preset_aborts_after_recording_current(monkeypatch):
+    game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
+    observed = []
+    current = ["角色甲", "角色乙", "角色丙", "角色丁"]
+
+    async def focus(_, slot):
+        observed.append(slot)
+        return PartyPanel(slot, slot == 6)
+
+    async def read(_, slot, **kwargs):
+        return {"slot": slot, "members": current if slot == 6 else ["角色甲", "角色乙"]}
+
+    async def abort(game, code, message, **kwargs):
+        raise TaskError(code, message, details=kwargs.get("state"))
+
+    monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(6, True)))
+    monkeypatch.setattr(flow, "focus_preset", focus)
+    monkeypatch.setattr(flow, "read_party", read)
+    monkeypatch.setattr(flow, "enable_selected", AsyncMock())
+    monkeypatch.setattr(flow, "close_party", AsyncMock())
+    monkeypatch.setattr(flow, "safe_abort", abort)
+    with pytest.raises(TaskError, match="未读到残虹"):
+        await flow.verify_canhong_party(game)
+    assert observed == [1, 2, 3, 4, 5]
+    assert game.police_original_party == {"team_slot": 6, "members": current}
+    flow.enable_selected.assert_not_awaited()
     flow.close_party.assert_awaited_once()
 
 
 @pytest.mark.parametrize("position", [1, 2, 3, 4])
 async def test_canhong_slot_found_at_any_position(monkeypatch, position):
-    options = Options.testing(team_slot=None, auto_find=False, member_slot=1)
     game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
     members = ["角色甲", "角色乙", "角色丙", "角色丁"]
     members[position - 1] = "残虹"
@@ -193,7 +229,7 @@ async def test_canhong_slot_found_at_any_position(monkeypatch, position):
     monkeypatch.setattr(flow, "focus_preset", AsyncMock(return_value=PartyPanel(3, True)))
     monkeypatch.setattr(flow, "read_party", read)
     monkeypatch.setattr(flow, "close_party", AsyncMock())
-    party = await flow.verify_canhong_party(game, options)
+    party = await flow.verify_canhong_party(game)
     assert party["slot"] == 3
     assert game.police_pickup_member == (position, "残虹")
     flow.close_party.assert_awaited_once()
@@ -330,10 +366,10 @@ def test_plugin_task_group_locked():
 
 
 def test_config_layout_sub_config_and_hidden():
-    from plugin.patrol.options import CHOICES, DEFAULTS, HIDDEN, STEALTH, DIRECT
+    from plugin.patrol.options import CHOICES, DEFAULTS, HIDDEN
 
-    assert set(CHOICES) == {"取车方式", "编队", "出场角色"}
-    assert set(DEFAULTS) == {"取车方式", "编队", "出场角色", "统计素材", "保留现场截图"}
+    assert set(CHOICES) == set()
+    assert set(DEFAULTS) == {"统计素材", "保留现场截图"}
     assert {
         "失败重试次数",
         "脱困重试次数",
@@ -344,5 +380,104 @@ def test_config_layout_sub_config_and_hidden():
         "运行到",
         "起点",
     } <= set(HIDDEN)
-    assert CHOICES["取车方式"] == [STEALTH, DIRECT]
+    assert {"取车方式", "出场角色", "编队"}.isdisjoint(DEFAULTS)
 
+
+
+async def test_restore_original_party_skips_without_original(monkeypatch):
+    game = SimpleNamespace(police_original_party=None)
+    open_party = AsyncMock()
+    monkeypatch.setattr(flow, "open_party", open_party)
+    assert await flow.restore_original_party(game) is None
+    open_party.assert_not_awaited()
+
+
+async def test_restore_original_party_switches_back_and_enables(monkeypatch):
+    game = SimpleNamespace(
+        police_original_party={"team_slot": 2, "members": ["甲", "乙", "丙", "丁"]},
+        ctx=SimpleNamespace(log=Mock()),
+    )
+    monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(5, True)))
+    focus = AsyncMock(return_value=PartyPanel(2, False))
+    monkeypatch.setattr(flow, "focus_preset", focus)
+    enable = AsyncMock()
+    monkeypatch.setattr(flow, "enable_selected", enable)
+    close = AsyncMock()
+    monkeypatch.setattr(flow, "close_party", close)
+    result = await flow.restore_original_party(game)
+    assert result == {"restored": True, "team_slot": 2}
+    focus.assert_awaited_once_with(game, 2)
+    enable.assert_awaited_once_with(game, PartyPanel(2, False))
+    close.assert_awaited_once_with(game)
+
+
+async def test_restore_original_party_keeps_slot_when_already_active(monkeypatch):
+    game = SimpleNamespace(police_original_party={"team_slot": 4, "members": []})
+    monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(4, True)))
+    focus = AsyncMock()
+    monkeypatch.setattr(flow, "focus_preset", focus)
+    enable = AsyncMock()
+    monkeypatch.setattr(flow, "enable_selected", enable)
+    monkeypatch.setattr(flow, "close_party", AsyncMock())
+    result = await flow.restore_original_party(game)
+    assert result == {"restored": True, "team_slot": 4}
+    focus.assert_not_awaited()
+    enable.assert_awaited_once_with(game, PartyPanel(4, True))
+
+
+async def test_restore_original_party_failure_is_reported_without_raising(monkeypatch):
+    game = SimpleNamespace(police_original_party={"team_slot": 3, "members": []})
+    monkeypatch.setattr(
+        flow, "open_party", AsyncMock(side_effect=TaskError("party_open_failed", "未打开编队页面"))
+    )
+    close = AsyncMock()
+    monkeypatch.setattr(flow, "close_party", close)
+    result = await flow.restore_original_party(game)
+    assert result == {"restored": False, "team_slot": 3, "error": "party_open_failed"}
+    close.assert_awaited_once()
+
+
+async def test_second_attempt_keeps_first_original_party_record(monkeypatch):
+    game = SimpleNamespace(input=AsyncMock(), capture_evidence=AsyncMock(return_value=None))
+    game.police_original_party = {"team_slot": 3, "members": ["甲", "乙", "丙", "丁"]}
+
+    async def read(_, slot, **kwargs):
+        return {"slot": slot, "members": ["残虹", "乙", "丙", "丁"]}
+
+    monkeypatch.setattr(flow, "open_party", AsyncMock(return_value=PartyPanel(1, True)))
+    monkeypatch.setattr(flow, "read_party", read)
+    monkeypatch.setattr(flow, "close_party", AsyncMock())
+    party = await flow.verify_canhong_party(game)
+    assert party["slot"] == 1
+    assert game.police_original_party == {"team_slot": 3, "members": ["甲", "乙", "丙", "丁"]}
+
+
+async def test_successful_round_restores_original_party(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path)
+
+    async def one_round(game, opt, run, attempt):
+        game.police_original_party = {"team_slot": 2, "members": []}
+        return "完成"
+
+    monkeypatch.setattr(run, "verify_machine", AsyncMock(return_value=None))
+    monkeypatch.setattr(run, "one_round", one_round)
+    restore = AsyncMock(return_value={"restored": True, "team_slot": 2})
+    monkeypatch.setattr(flow, "restore_original_party", restore)
+    assert await run.execute(game) == "完成"
+    restore.assert_awaited_once_with(game)
+    assert game.ctx.data["attempts"][0]["party_restore"] == {"restored": True, "team_slot": 2}
+
+
+async def test_failed_round_does_not_restore_original_party(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path, retries=0)
+
+    async def one_round(game, opt, run, attempt):
+        raise TaskError("overworld_v2_patrol_end_unconfirmed", "地图确认位置失败")
+
+    monkeypatch.setattr(run, "verify_machine", AsyncMock(return_value=None))
+    monkeypatch.setattr(run, "one_round", one_round)
+    restore = AsyncMock()
+    monkeypatch.setattr(flow, "restore_original_party", restore)
+    with pytest.raises(TaskError, match="地图确认位置失败"):
+        await run.execute(game)
+    restore.assert_not_awaited()

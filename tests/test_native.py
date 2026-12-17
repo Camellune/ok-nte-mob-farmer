@@ -13,7 +13,7 @@ from plugin.patrol import native, run
 from plugin.patrol.errors import Stopped, TaskError
 from plugin.patrol.modules.overworld_v2 import detention
 from plugin.patrol.modules.overworld_v2.vision import phone_menu_visible
-from plugin.patrol.options import DIRECT, FULL, HERE, Options
+from plugin.patrol.options import FULL, HERE, Options
 from plugin.patrol.report import Run
 
 
@@ -38,12 +38,8 @@ def test_first_run_is_full_without_automatic_spending():
     opt = Options.parse({})
     assert opt.mode == FULL
     assert (opt.budget, opt.max_retries) == (0, 3)
-    assert (opt.team_slot, opt.member_slot, opt.has_canhong) == (None, 1, True)
+    assert (opt.pickups, opt.screenshots) == (True, True)
     assert (opt.strafe, opt.camera_scale, opt.minutes) == (1.3, 7.0, 30)
-    opt = Options.parse({"编队": "第 6 队", "出场角色": "4 号位", "取车方式": DIRECT})
-    assert (opt.team_slot, opt.member_slot, opt.has_canhong) == (None, 4, False)
-    direct_team = Options.testing(team_slot=6, has_canhong=False)
-    assert (direct_team.team_slot, direct_team.member_slot, direct_team.has_canhong) == (6, 1, False)
 
 
 def test_windows_locked_report_has_fallback(tmp_path, monkeypatch):
@@ -57,11 +53,8 @@ def test_windows_locked_report_has_fallback(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "values",
     [
-        {"编队": "第 7 队"},
-        {"取车方式": "步行"},
         {"统计素材": "false"},
         {"保留现场截图": 1},
-        {"出场角色": "0 号位"},
     ],
 )
 def test_reject_bad_config(values):

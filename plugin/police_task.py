@@ -10,7 +10,7 @@ from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
 from .patrol.errors import Stopped, TaskError
 from .patrol.group_lock import FixedGroup
-from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, HIDDEN, Options, STEALTH
+from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, HIDDEN, Options
 
 
 class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
@@ -25,7 +25,7 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         self.instructions = (
             "中文界面，16:9，至少 1920×1080，界面缩放和热键用默认值。"
             "先激活南侧电话亭，把支持智能驾驶的摩托车设为 T 当前载具。"
-            "选残虹隐身时先在下方指定编队，脚本自动读取 1–4 号位找出残虹；其他角色选直接取车。"
+            "取车固定由残虹隐身完成：打开编队页先核对当前队伍有无残虹，没有则记录当前编队并逐队查 1–6 队，找到残虹为止。"
             "每次固定完整巡场并消星。端游临时切走或最小化时会松键等待切回后继续；云游戏请保持游戏标签页可见。"
         )
         self.default_config.update(DEFAULTS)
@@ -33,7 +33,6 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         self.config_type.update(
             {key: {"type": "drop_down", "options": list(choices)} for key, choices in CHOICES.items()}
         )
-        self.config_type["取车方式"]["sub_configs"] = {STEALTH: "编队"}
         for key in HIDDEN:
             self.config_type[key] = {"hidden": True}
         self._active_input = None

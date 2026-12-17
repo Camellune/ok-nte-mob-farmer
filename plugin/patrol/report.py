@@ -3,12 +3,31 @@
 import json
 import os
 import re
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+
+RETENTION_SECONDS = 7 * 24 * 60 * 60
+RUN_DIR_PATTERN = re.compile(r"^\d{8}-\d{6}-\d{6}$")
+
+
+def prune_old_runs(root, *, now=None):
+    if not root.is_dir():
+        return
+    cutoff = (time.time() if now is None else now) - RETENTION_SECONDS
+    for entry in root.iterdir():
+        if not entry.is_dir() or not RUN_DIR_PATTERN.match(entry.name):
+            continue
+        try:
+            if entry.stat().st_mtime <= cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def json_default(value):
@@ -26,6 +45,7 @@ class Run:
         self.task = task
         self.run_id = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f")
         root = base or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "OK-NTE" / "PolicePatrol"
+        prune_old_runs(root)
         self.folder = root / self.run_id
         self.folder.mkdir(parents=True)
         self.t0 = time.monotonic()

@@ -42,6 +42,7 @@ async def execute(game):
     if summary := await verify_machine(game):
         return summary
 
+    game.police_original_party = None
     retryable = opt.mode in {BOARD, GATE, FULL}
     for number in range(1, opt.max_retries + 2):
         attempt = {"round": number}
@@ -49,7 +50,7 @@ async def execute(game):
             attempt["retry"] = number - 1
         run.data["attempts"].append(attempt)
         try:
-            return await one_round(game, opt, run, attempt)
+            summary = await one_round(game, opt, run, attempt)
         except TaskError as error:
             attempt["failure"] = {
                 "attempt": number,
@@ -71,6 +72,12 @@ async def execute(game):
             else:
                 await _log(game, f"第 {number}/{opt.max_retries} 次整轮重试，尚未拿到警车，从头再来")
             run.flush()
+        else:
+            restored = await flow.restore_original_party(game)
+            if restored is not None:
+                attempt["party_restore"] = restored
+                run.flush()
+            return summary
 
 
 def _can_retry(game, error, boarded):
