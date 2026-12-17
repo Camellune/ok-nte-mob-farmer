@@ -27,8 +27,10 @@ from .vision import (
     _vehicle_landmark_offset,
     cruiser_speed_band,
     driving_minimap_gray,
+    gate_landmark_scale,
     moving_gate_position,
     police_driver_meter,
+    reset_paired_gate_scale,
 )
 
 DOORSTEP_ROUTE = "south-gate-doorstep-west-8"
@@ -52,7 +54,7 @@ SLOPE = (
 MAP_UNITS_PER_KMH_SECOND = 0.00084
 # The arrow covers the gate icon on the final straight. At a .013 margin the
 # third drive's stopped world map still placed the car .0078 inside the target.
-DOORSTEP_BRAKE_MARGIN = 0.019
+DOORSTEP_BRAKE_MARGIN = 0.008
 MINIMAP = MINIMAP_BOX
 METER = (830, 940, 214, 72)
 
@@ -102,12 +104,12 @@ def _slope_aim(point):
 
 
 def _position_fix(pixels, speed):
-    paired = moving_gate_position(pixels)
+    paired = moving_gate_position(pixels, speed)
     if paired is not None:
         return paired
     mini = driving_minimap_gray(pixels)
     # The moving map zooms out. The manual run measured 177 px/unit at 72 km/h.
-    scale = max(177.0, 230.0 - max(0.0, speed - 20.0) * 1.02)
+    scale = gate_landmark_scale(speed)
     for name, center in ((SOUTH_GATE_LANDMARK, (0.5240, 1.0033)), ("road_race_flag.png", (0.273, 1.54))):
         offset = _vehicle_landmark_offset(mini, name)
         if offset is None and name == SOUTH_GATE_LANDMARK:
@@ -123,7 +125,10 @@ def _position_fix_ok(fix, point, previous, now, speed):
     if previous is None:
         return True
     last_fix, last_at = previous
-    budget = max(0.05, speed * MAP_UNITS_PER_KMH_SECOND * max(0.0, now - last_at) * 1.25 + 0.005)
+    elapsed = max(0.0, now - last_at)
+    if elapsed <= 0.6 and distance(last_fix, fix) > 0.03:
+        return False
+    budget = max(0.05, speed * MAP_UNITS_PER_KMH_SECOND * elapsed * 1.25 + 0.005)
     return distance(last_fix, fix) <= budget
 
 
@@ -215,6 +220,7 @@ async def _drive_slope(game, launch):
     recovered_obstacles = set()
     launch_retries = 0
     trace = game.gate_approach_fixes
+    reset_paired_gate_scale()
     try:
         while time.monotonic() - started < 65.0:
             sample = await source.capture()

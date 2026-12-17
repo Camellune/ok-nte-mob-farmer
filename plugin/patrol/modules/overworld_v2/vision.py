@@ -1552,8 +1552,25 @@ def _vehicle_landmark_offset(mini, name, *, scale=1.0):
     return None
 
 
-def moving_gate_position(pixels):
+_PAIRED_GATE_SCALE = None
+
+
+def reset_paired_gate_scale():
+    global _PAIRED_GATE_SCALE
+    _PAIRED_GATE_SCALE = None
+
+
+def gate_landmark_scale(speed):
+    guess = max(177.0, 230.0 - max(0.0, speed - 20.0) * 1.02)
+    if _PAIRED_GATE_SCALE is None:
+        return guess
+    measured, at_speed = _PAIRED_GATE_SCALE
+    return max(150.0, min(260.0, measured + (at_speed - speed) * 1.02))
+
+
+def moving_gate_position(pixels, speed=None):
     """Measure the live driving zoom from the two landmarks while both are off the rim."""
+    global _PAIRED_GATE_SCALE
     mini = driving_minimap_gray(pixels)
     flag = _vehicle_landmark_offset(mini, "road_race_flag.png")
     if flag is None:
@@ -1569,6 +1586,8 @@ def moving_gate_position(pixels):
     scale = (dx * wx + dy * wy) / (wx * wx + wy * wy)
     if not 155.0 <= scale <= 250.0 or math.hypot(dx - scale * wx, dy - scale * wy) > 2.5:
         return None
+    if speed is not None:
+        _PAIRED_GATE_SCALE = (scale, speed)
     x = (0.273 + 0.5240 - (flag[0] + gate[0]) / scale) / 2
     y = (1.54 + 1.0033 - (flag[1] + gate[1]) / scale) / 2
     return x, y

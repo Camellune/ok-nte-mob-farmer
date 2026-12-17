@@ -303,6 +303,82 @@ def _calibrate_parked_minimap(point, heading, minimap):
     return bias, offset
 
 
+async def _align_gate_by_map(game, point, heading, trace, parking_target):
+    ctl = game.input
+    curvature = 900.0
+    gain = {"w": 0.023, "s": 0.023}
+    minimum_hold = {"w": 0.30, "s": 0.30}
+    inside = parking_target.can_maneuver
+    best_error = math.inf
+    stagnant = 0
+    for _ in range(6):
+        if parking_target.accepts(point, heading) or not inside(point):
+            break
+        move = parking_move(point, heading, curvature, entrance=True, parking_target=parking_target)
+        if move is None:
+            break
+        step, turn = move
+        gear = "w" if step > 0 else "s"
+        side = {-1: "a", 0: None, 1: "d"}[turn]
+        seconds = min(1.8, max(minimum_hold[gear], (abs(step) / gain[gear]) ** 0.55))
+        start_point, start_heading = point, heading
+        game.last_parked_world_map = None
+        if side:
+            await ctl.key_down(side)
+        try:
+            await ctl.hold(gear, seconds)
+        finally:
+            if side:
+                await ctl.key_up(side)
+        await _brake_to_rest(game, "Space")
+        game.gate_map_phase = "alignment"
+        try:
+            point, heading = await vehicle_map_fix(game)
+        finally:
+            game.gate_map_phase = "driving"
+        travel = distance(start_point, point)
+        trace.append(
+            {
+                "start": start_point,
+                "heading": start_heading,
+                "gear": gear,
+                "steer": side,
+                "seconds": round(seconds, 2),
+                "end": point,
+                "end_heading": heading,
+                "position_source": "alignment_map",
+            }
+        )
+        game.ctx.log(
+            f"门内大地图调位 {len(trace)}：{gear.upper()}+{(side or '直行').upper()} {seconds:.2f} 秒，"
+            f"车位 {point[0]:.4f},{point[1]:.4f}，车头 {heading:.1f}°，"
+            f"离目标 {distance(point, parking_target.point):.4f}"
+        )
+        gain[gear] = max(0.007, min(0.060, 0.5 * gain[gear] + 0.5 * travel / seconds**1.82))
+        if travel < 0.001:
+            minimum_hold[gear] = min(1.35, seconds + 0.20)
+        else:
+            minimum_hold[gear] = max(0.30, minimum_hold[gear] - 0.10)
+        error = distance(point, parking_target.point) + abs(
+            angle_diff_deg(parking_target.heading, heading)
+        ) * 0.00065
+        if error < best_error - 0.001:
+            best_error, stagnant = error, 0
+        else:
+            stagnant += 1
+        if stagnant >= 3:
+            break
+    if parking_target.accepts(point, heading):
+        return point, heading, trace
+    await safe_abort(
+        game,
+        "overworld_v2_gate_parking_offset",
+        "门内大地图调位未停进示范点",
+        position=point,
+        state={"heading": heading, "target": parking_target.point, "moves": trace},
+    )
+
+
 async def align_parking(game, *, tracked_pose, entrance=False, parking_target=ENTRANCE_TARGET):
     """Continue the gate minimap track and open the map only for the final parked pose."""
     point, heading = tracked_pose
@@ -348,6 +424,9 @@ async def align_parking(game, *, tracked_pose, entrance=False, parking_target=EN
         if inside(point):
             minimap = await _parked_minimap(game)
         if minimap is None:
+            if inside(point):
+                game.ctx.log("停稳后小地图读不到箭头，改用大地图闭环调位")
+                return await _align_gate_by_map(game, point, heading, trace, parking_target)
             await safe_abort(
                 game,
                 "overworld_v2_gate_stop_offset",

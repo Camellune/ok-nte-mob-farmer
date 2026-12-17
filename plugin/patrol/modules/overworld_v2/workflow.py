@@ -595,10 +595,11 @@ async def _turn_camera_deg(game, delta_deg: float) -> None:
 STAR_TO_STEALTH_SECONDS = 17.0
 PICKUP_ROAD_OFFSET = 2.8
 PICKUP_ROAD_TOLERANCE = 1.0
-FEINIAO_ALIGN_OFFSET = 10.0
+FEINIAO_ALIGN_OFFSET = 6.0
 FEINIAO_TARGET_ABOVE = 16.0
-JUMP_ALIGN_OFFSET = 17.0
+JUMP_ALIGN_OFFSET = 6.0
 JUMP_CORRECTION_INTERVAL = 3
+JUMP_REALIGN_AT = 20
 JUMP_ATTACK_SECONDS = 75.0
 CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
 
@@ -761,19 +762,40 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
         try:
             next_progress = time.monotonic() + 5
             last_correction_at = -3
+            next_realign = JUMP_REALIGN_AT
             while not monitor.done() and time.monotonic() - attack_started < JUMP_ATTACK_SECONDS:
                 if time.monotonic() >= next_progress:
                     await _log(game, f"{name}已跳攻 {count} 次，尚未确认一星，继续攻击")
                     next_progress = time.monotonic() + 5
                 error = feiniao_error(offset)
-                if (
+                realign = count >= next_realign and error is not None and max(map(abs, error)) > 2.0
+                drifting = (
                     count - last_correction_at >= JUMP_CORRECTION_INTERVAL
                     and error is not None
                     and max(map(abs, error)) > JUMP_ALIGN_OFFSET
-                ):
+                )
+                if realign or drifting:
+                    if realign:
+                        next_realign = count + JUMP_REALIGN_AT
+                        await _log(game, f"{name}已跳攻 {count} 次未出一星，停下重新对齐旗标上方就位点")
+                        for _ in range(4):
+                            error = feiniao_error(offset)
+                            if error is None or max(map(abs, error)) <= 3.0:
+                                break
+                            key = jump_direction(error, direction)
+                            seconds = min(0.5, max(0.08, (max(map(abs, error)) - 2) * 0.045))
+                            await ctl.key_down(key)
+                            try:
+                                await asyncio.wait({monitor}, timeout=seconds)
+                            finally:
+                                await ctl.key_up(key)
+                            await asyncio.wait({monitor}, timeout=0.12)
+                            corrections.append((key, round(seconds, 2)))
+                        last_correction_at = count
+                        continue
                     key = jump_direction(error, direction)
                     distance = max(map(abs, error))
-                    seconds = min(0.45, (distance - 12) * 0.045)
+                    seconds = min(0.45, max(0.08, (distance - 2) * 0.045))
                     await _log(game, f"跳攻后偏离旗标上方就位点，按 {key.upper()} {seconds:.2f} 秒回位")
                     await ctl.key_down(key)
                     try:

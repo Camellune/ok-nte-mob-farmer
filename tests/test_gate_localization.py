@@ -25,6 +25,21 @@ def test_position_fix_budget_rejects_single_frame_jump():
     assert _position_fix_ok((0.271, 1.222), (0.270, 1.259), previous, 10.8, 61.0)
     assert _position_fix_ok((0.281, 1.185), (0.275, 1.210), previous, 12.0, 61.0)
     assert not _position_fix_ok((0.400, 1.185), (0.275, 1.210), previous, 10.8, 61.0)
+    assert not _position_fix_ok((0.270, 1.210), (0.270, 1.225), previous, 10.15, 61.0)
+
+
+def test_paired_measurement_anchors_gate_landmark_zoom():
+    from plugin.patrol.modules.overworld_v2 import vision
+
+    mini = cv2.imread(str(Path(__file__).parent / "fixtures/overworld_v2/gate_moving_minimap.png"))
+    frame = np.zeros((243, 262, 3), np.uint8)
+    frame[67:243, 86:262] = mini
+    vision.reset_paired_gate_scale()
+    assert vision.gate_landmark_scale(49.0) == pytest.approx(200.42, abs=0.05)
+    assert vision.moving_gate_position(frame, 49.0) == pytest.approx((0.459, 1.249), abs=0.005)
+    assert vision.gate_landmark_scale(49.0) == pytest.approx(177.3, abs=1.5)
+    assert vision.gate_landmark_scale(69.0) == pytest.approx(156.9, abs=2.0)
+    vision.reset_paired_gate_scale()
 
 
 def test_slope_limits_speed_early_before_upper_bend():
