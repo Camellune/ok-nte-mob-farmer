@@ -402,6 +402,7 @@ def _checkpoint_motion(before, live, *, max_distance=0.035):
 
 def _roadside_pose(pixels):
     from ..overworld.overworld_patrol import arrow
+    from .departure import westbound_pickup
 
     point = (
         vehicle_landmark_fix(pixels)
@@ -410,7 +411,10 @@ def _roadside_pose(pixels):
     )
     chassis = arrow(pixels, MINIMAP_CENTER)
     if point is not None and chassis is not None:
-        return point, math.degrees(chassis) % 360
+        heading = math.degrees(chassis) % 360
+        if not westbound_pickup(point, heading):
+            return None
+        return point, heading
     return None
 
 
