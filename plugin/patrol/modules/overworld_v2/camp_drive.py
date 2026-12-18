@@ -336,14 +336,11 @@ class CampCar:
                 gap = distance(fix, pos)
                 if gap < 0.040:
                     pos = tuple(float(a + 0.28 * (b - a)) for a, b in zip(pos, fix))
-                elif gap < 0.100:
-                    self.position = pos
-                    self.game.ctx.log(f"营内位置修正差 {gap:.3f}，停车重读大地图")
-                    await self.relocalize()
-                    return band
                 elif now - self.fix_reject_log >= 5.0:
                     self.fix_reject_log = now
-                    self.game.ctx.log(f"营内位置修正被拒，差 {gap:.3f}")
+                    self.game.ctx.log(
+                        f"营内位置修正被拒，差 {gap:.3f}，读数 {fix[0]:.3f},{fix[1]:.3f}，当前 {pos[0]:.3f},{pos[1]:.3f}"
+                    )
         self.position = pos
         return band
 
