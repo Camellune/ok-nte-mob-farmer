@@ -602,6 +602,8 @@ JUMP_ALIGN_OFFSET = 6.0
 JUMP_CORRECTION_INTERVAL = 3
 JUMP_REALIGN_AT = 20
 JUMP_ATTACK_SECONDS = 75.0
+JUMP_RETRY_SECONDS = 30.0
+JUMP_DEBUG_EVERY = 10
 CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
 
 
@@ -760,11 +762,48 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
         direction = "s"
         count = 0
         attack_started = time.monotonic()
+        deadline = attack_started + JUMP_ATTACK_SECONDS
+        extended = False
         try:
             next_progress = time.monotonic() + 5
             last_correction_at = -3
             next_realign = JUMP_REALIGN_AT
-            while not monitor.done() and time.monotonic() - attack_started < JUMP_ATTACK_SECONDS:
+            next_debug = JUMP_DEBUG_EVERY
+            while not monitor.done():
+                if time.monotonic() >= deadline:
+                    if extended:
+                        break
+                    extended = True
+                    await _log(
+                        game,
+                        f"{name}跳攻 {count} 次未出一星，重新对齐旗标上方就位点后再打 {JUMP_RETRY_SECONDS:.0f} 秒",
+                    )
+                    for _ in range(6):
+                        error = feiniao_error(offset)
+                        if error is None or max(map(abs, error)) <= 2.0:
+                            break
+                        key = jump_direction(error, direction)
+                        seconds = min(0.5, max(0.08, (max(map(abs, error)) - 2) * 0.045))
+                        await ctl.key_down(key)
+                        try:
+                            await asyncio.wait({monitor}, timeout=seconds)
+                        finally:
+                            await ctl.key_up(key)
+                        await asyncio.wait({monitor}, timeout=0.12)
+                        corrections.append((key, round(seconds, 2)))
+                    last_correction_at = count
+                    next_realign = count + JUMP_REALIGN_AT
+                    deadline = time.monotonic() + JUMP_RETRY_SECONDS
+                    continue
+                if count >= next_debug:
+                    next_debug = count + JUMP_DEBUG_EVERY
+                    if offset is None:
+                        await _log(game, f"{name}跳攻 {count} 次，旗标偏移 无读数")
+                    else:
+                        await _log(
+                            game,
+                            f"{name}跳攻 {count} 次，旗标偏移 {offset[0]:.1f},{offset[1]:.1f}",
+                        )
                 if time.monotonic() >= next_progress:
                     await _log(game, f"{name}已跳攻 {count} 次，尚未确认一星，继续攻击")
                     next_progress = time.monotonic() + 5

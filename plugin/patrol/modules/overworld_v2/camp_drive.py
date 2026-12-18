@@ -453,9 +453,21 @@ class CampCar:
             fix = vehicle_minimap_fix(parked, self.position, radius=0.06, allow_low_contrast=True)
             if fix is not None and distance(self.position, fix) <= 0.020:
                 self.position = tuple(0.5 * (a + b) for a, b in zip(self.position, fix))
+                self.game.ctx.log(
+                    f"示范停点 {leg.index}.{index} 小地图核对 {self.position[0]:.3f},{self.position[1]:.3f}"
+                )
             elif self.travel > 0.46:
                 self.position, self.heading = await vehicle_map_fix(self.game)
                 self.game.patrol_map_relocalizations += 1
+                self.game.ctx.log(
+                    f"示范停点 {leg.index}.{index} 大地图核对 {self.position[0]:.3f},{self.position[1]:.3f}，车头 {self.heading:.0f}°"
+                )
+        if leg.index == 12 and index == 8:
+            pose = await vehicle_map_fix(self.game)
+            self.game.patrol_map_relocalizations += 1
+            self.game.ctx.log(
+                f"第 12 段 8 号停点大地图核对 {pose[0][0]:.3f},{pose[0][1]:.3f}，车头 {pose[1]:.0f}°"
+            )
         site = "西北支路边就近停留" if stop.get("nearby_stop") else "示范停点"
         self.game.ctx.log(f"{site} {leg.index}.{index}，停稳等 {WAIT_SECONDS:.0f} 秒")
         await asyncio.sleep(max(0.0, WAIT_SECONDS - (time.monotonic() - started)))
