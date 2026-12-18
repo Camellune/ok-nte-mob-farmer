@@ -604,7 +604,7 @@ class _ApproachCtl:
 async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
     game = _ApproachGame([False, False, False, False], [])
     ctl = _ApproachCtl()
-    offsets = [(22.0, 12.0), (11.0, 22.0), (4.0, 17.0)]
+    offsets = [(28.0, 7.0), (17.0, 17.0), (10.0, 12.0)]
     monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
     monkeypatch.setattr(
         flow, "melee_flag_offset", lambda pixels: offsets[min(int(pixels[0]), len(offsets) - 1)]
@@ -612,7 +612,7 @@ async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
     pixels, offset, corrections, near_prompt = await flow._approach_feiniao(
         game, ctl, np.array([0]), from_parking=True, align_endpoint=False
     )
-    assert offset == (4.0, 17.0)
+    assert offset == (10.0, 12.0)
     assert near_prompt is False
     assert corrections == [("s", 0.6), ("s", 0.25)]
     assert ctl.holds == [("s", 0.6), ("s", 0.25)]
@@ -696,14 +696,14 @@ async def test_return_road_holds_a_then_fine_tunes_by_road_offset(monkeypatch):
     game = _RoadGame(
         [
             {"road": None, "grass": False},
-            {"road": (90.0, 37.5), "grass": False},
-            {"road": (90.0, 32.9), "grass": False},
-            {"road": (90.0, 3.2), "grass": False},
+            {"road": (90.0, 33.8), "grass": False},
+            {"road": (90.0, 29.2), "grass": False},
+            {"road": (90.0, -0.5), "grass": False},
         ]
     )
     result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
     assert result["at_road"] is True
-    assert result["road_offset"] == 3.2
+    assert result["road_offset"] == -0.5
     assert game.input.holds == [("a", 2.95)]
     assert game.input.steps == [
         ("down", "a"), ("up", "a"),
@@ -716,9 +716,9 @@ async def test_return_road_from_grass_steps_with_space_and_respects_offset_sign(
     game = _RoadGame(
         [
             {"road": None, "grass": False},
-            {"road": (90.0, -12.4), "grass": True},
-            {"road": (90.0, -8.1), "grass": True},
-            {"road": (90.0, 3.4), "grass": False},
+            {"road": (90.0, -16.1), "grass": True},
+            {"road": (90.0, -11.8), "grass": True},
+            {"road": (90.0, -0.3), "grass": False},
         ]
     )
     result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)
@@ -737,7 +737,7 @@ async def test_return_road_waits_for_road_reading_before_walking(monkeypatch):
             {"road": None, "grass": False},
             {"road": None, "grass": True},
             {"road": None, "grass": True},
-            {"road": (90.0, 3.4), "grass": False},
+            {"road": (90.0, -0.3), "grass": False},
         ]
     )
     result = await flow._return_from_feiniao(game, "t", "jump", "飞鸟", 47, 1)

@@ -714,8 +714,8 @@ def stealth_ready(pixels):
     return cv2.minMaxLoc(cv2.matchTemplate(roi, icon, cv2.TM_CCOEFF_NORMED))[1] >= 0.80
 
 
-MINIMAP_CENTER = (174, 155)
-DRIVING_MINIMAP_CENTER = (168, 160)
+MINIMAP_CENTER = (168, 160)
+DRIVING_MINIMAP_CENTER = MINIMAP_CENTER
 MINIMAP_BOX = (86, 67, 176, 176)
 
 
@@ -748,8 +748,8 @@ def melee_flag_offset(pixels, *, attack_side=False):
     dx, dy = pink[0] - 50.0, pink[1] - 50.0
     if attack_side:
         return dx + 8.0, dy + 2.0
-    if pink[2] < 115 and math.hypot(dx, dy) <= 10:
-        return (0.0, 0.0)
+    if pink[2] < 115 and math.hypot(dx - 6.0, dy + 5.0) <= 10:
+        return (6.0, -5.0)
     return dx, dy
 
 

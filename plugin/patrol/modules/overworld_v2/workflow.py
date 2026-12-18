@@ -593,10 +593,11 @@ async def _turn_camera_deg(game, delta_deg: float) -> None:
 
 
 STAR_TO_STEALTH_SECONDS = 17.0
-PICKUP_ROAD_OFFSET = 2.8
+PICKUP_ROAD_OFFSET = -1.0
 PICKUP_ROAD_TOLERANCE = 1.0
 FEINIAO_ALIGN_OFFSET = 6.0
-FEINIAO_TARGET_ABOVE = 16.0
+FEINIAO_TARGET = (6.0, 11.0)
+FEINIAO_ZERO_OFFSET = (6.0, -5.0)
 JUMP_ALIGN_OFFSET = 6.0
 JUMP_CORRECTION_INTERVAL = 3
 JUMP_REALIGN_AT = 20
@@ -607,7 +608,7 @@ CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
 def feiniao_error(offset):
     if offset is None:
         return None
-    return offset[0], offset[1] - FEINIAO_TARGET_ABOVE
+    return offset[0] - FEINIAO_TARGET[0], offset[1] - FEINIAO_TARGET[1]
 
 
 async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
@@ -729,7 +730,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
         source = VideoTileSource(game, capture_key="__ntePoliceJump")
         source.set_extra_regions({"corner": (0, 0, 275, 290)}, include_combat=False)
         origin = melee_minimap(pixels)
-        start_offset = melee_flag_offset(pixels) or (0, 0)
+        start_offset = melee_flag_offset(pixels) or FEINIAO_ZERO_OFFSET
         offset = start_offset
 
         async def watch_star():
