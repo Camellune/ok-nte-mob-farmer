@@ -714,7 +714,7 @@ def stealth_ready(pixels):
     return cv2.minMaxLoc(cv2.matchTemplate(roi, icon, cv2.TM_CCOEFF_NORMED))[1] >= 0.80
 
 
-MINIMAP_CENTER = (174, 155)
+MINIMAP_CENTER = (168, 160)
 DRIVING_MINIMAP_CENTER = (168, 160)
 MINIMAP_BOX = (86, 67, 176, 176)
 

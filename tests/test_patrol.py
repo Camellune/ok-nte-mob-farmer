@@ -751,6 +751,6 @@ def test_road_cross_section_accepts_road_far_below_center():
     frame[55 + 108 : 55 + 133, 73 + 20 : 73 + 146] = (100, 100, 100)
     section = vision.road_cross_section(frame)
     assert section is not None
-    assert section[1] == pytest.approx(20.5, abs=0.5)
+    assert section[1] == pytest.approx(175 - vision.MINIMAP_CENTER[1], abs=0.5)
 
 
