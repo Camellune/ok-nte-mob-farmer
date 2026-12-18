@@ -213,6 +213,7 @@ class CampCar:
         self.yaw_rate = 0.0
         self.travel = 0.0
         self.previous = self.last_hud = self.last_speed = time.monotonic()
+        self.fix_reject_log = 0.0
 
     def observe_heading(self, heading, dt, now):
         self.observed_heading = heading
@@ -331,8 +332,18 @@ class CampCar:
             fix = _position_fix(self.pixels, self.speed) if pos[1] > 0.76 else None
             if fix is None:
                 fix = vehicle_minimap_fix(self.pixels, pos, radius=0.060, allow_low_contrast=True)
-            if fix is not None and distance(fix, pos) < 0.040:
-                pos = tuple(float(a + 0.28 * (b - a)) for a, b in zip(pos, fix))
+            if fix is not None:
+                gap = distance(fix, pos)
+                if gap < 0.040:
+                    pos = tuple(float(a + 0.28 * (b - a)) for a, b in zip(pos, fix))
+                elif gap < 0.100:
+                    self.position = pos
+                    self.game.ctx.log(f"营内位置修正差 {gap:.3f}，停车重读大地图")
+                    await self.relocalize()
+                    return band
+                elif now - self.fix_reject_log >= 5.0:
+                    self.fix_reject_log = now
+                    self.game.ctx.log(f"营内位置修正被拒，差 {gap:.3f}")
         self.position = pos
         return band
 
@@ -465,8 +476,12 @@ class CampCar:
         if leg.index == 12 and index == 8:
             pose = await vehicle_map_fix(self.game)
             self.game.patrol_map_relocalizations += 1
+            before = self.position
+            self.position, self.heading = pose
+            self.reset_clock()
             self.game.ctx.log(
-                f"第 12 段 8 号停点大地图核对 {pose[0][0]:.3f},{pose[0][1]:.3f}，车头 {pose[1]:.0f}°"
+                f"第 12 段 8 号停点大地图重定位 {pose[0][0]:.3f},{pose[0][1]:.3f}，车头 {pose[1]:.0f}°，"
+                f"原估计 {before[0]:.3f},{before[1]:.3f}"
             )
         site = "西北支路边就近停留" if stop.get("nearby_stop") else "示范停点"
         self.game.ctx.log(f"{site} {leg.index}.{index}，停稳等 {WAIT_SECONDS:.0f} 秒")
@@ -672,6 +687,7 @@ async def drive_leg(car, leg, following, first, final, retries):
     parking_checks = 0
     backed_off_southwest_barracks = False
     bypassed_north_rock = False
+    reaim_retried = False
     south_ramp = CAMP_SOUTH_RAMP_CREST in leg.points
     north_return = leg.index == 5 and leg.terrain == "road"
     north_checked = False
@@ -1006,9 +1022,16 @@ async def drive_leg(car, leg, following, first, final, retries):
                 progress_at = car.position
                 active_since = last_progress = time.monotonic()
                 continue
-            outside = segment_progress(point, points[index - 1], target)["deviation"] > 0.075
+            lateral = segment_progress(point, points[index - 1], target)["deviation"]
+            outside = lateral > 0.075
             if backing and not blocked and not outside:
                 progress_at = point
+                active_since = last_progress = time.monotonic()
+                continue
+            if blocked and not backing and not outside and not reaim_retried and lateral >= 0.020:
+                reaim_retried = True
+                game.ctx.log(f"实测车位偏离路线 {lateral:.3f}，按实测车位重算方向再走")
+                progress_at = car.position
                 active_since = last_progress = time.monotonic()
                 continue
             if (
