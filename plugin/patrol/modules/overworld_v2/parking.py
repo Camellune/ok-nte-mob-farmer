@@ -1,7 +1,7 @@
 import asyncio
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..overworld.overworld_navigation import reference
 from ..overworld.overworld_patrol import arrow
@@ -311,10 +311,16 @@ async def _align_gate_by_map(game, point, heading, trace, parking_target):
     inside = parking_target.can_maneuver
     best_error = math.inf
     stagnant = 0
+    blocked_moves = 0
     for _ in range(12):
         if parking_target.accepts(point, heading) or not inside(point):
             break
-        move = parking_move(point, heading, curvature, entrance=True, parking_target=parking_target)
+        plan_target = (
+            replace(parking_target, point=(parking_target.point[0] - 0.004, parking_target.point[1]))
+            if blocked_moves
+            else parking_target
+        )
+        move = parking_move(point, heading, curvature, entrance=True, parking_target=plan_target)
         if move is None:
             break
         step, turn = move
@@ -356,9 +362,25 @@ async def _align_gate_by_map(game, point, heading, trace, parking_target):
         )
         gain[gear] = max(0.007, min(0.060, 0.5 * gain[gear] + 0.5 * travel / seconds**1.82))
         if travel < 0.001:
+            blocked_moves += 1
             minimum_hold[gear] = min(1.35, seconds + 0.20)
         else:
+            blocked_moves = 0
             minimum_hold[gear] = max(0.30, minimum_hold[gear] - 0.10)
+        if blocked_moves >= 2:
+            await ctl.hold("s", 0.55)
+            await _brake_to_rest(game, "Space")
+            game.gate_map_phase = "alignment"
+            try:
+                point, heading = await vehicle_map_fix(game)
+            finally:
+                game.gate_map_phase = "driving"
+            blocked_moves = 1
+            stagnant = 0
+            game.ctx.log(
+                f"门内调位顶住，倒车让出车头 {point[0]:.4f},{point[1]:.4f}，车头 {heading:.1f}°，"
+                f"离目标 {distance(point, parking_target.point):.4f}"
+            )
         error = distance(point, parking_target.point) + abs(
             angle_diff_deg(parking_target.heading, heading)
         ) * 0.00065
