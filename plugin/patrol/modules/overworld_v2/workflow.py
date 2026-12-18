@@ -595,10 +595,10 @@ async def _turn_camera_deg(game, delta_deg: float) -> None:
 STAR_TO_STEALTH_SECONDS = 17.0
 PICKUP_ROAD_OFFSET = -1.0
 PICKUP_ROAD_TOLERANCE = 1.0
-FEINIAO_ALIGN_OFFSET = 6.0
-FEINIAO_TARGET = (6.0, 11.0)
+FEINIAO_ALIGN_OFFSET = 10.0
 FEINIAO_ZERO_OFFSET = (6.0, -5.0)
-JUMP_ALIGN_OFFSET = 6.0
+FEINIAO_TARGET = FEINIAO_ZERO_OFFSET
+JUMP_ALIGN_OFFSET = 17.0
 JUMP_CORRECTION_INTERVAL = 3
 JUMP_REALIGN_AT = 20
 JUMP_ATTACK_SECONDS = 75.0
@@ -635,7 +635,7 @@ async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
         key = jump_direction(error, "s")
         distance = max(map(abs, error))
         seconds = min(0.6, max(0.12, (distance - 6) * 0.05))
-        await _log(game, f"距飞鸟旗标上方就位点 {distance:.1f} 像素，按 {key.upper()} {seconds:.2f} 秒走近")
+        await _log(game, f"距飞鸟旗标重叠位 {distance:.1f} 像素，按 {key.upper()} {seconds:.2f} 秒走近")
         await ctl.hold(key, seconds)
         corrections.append((key, round(seconds, 2)))
         pixels = reference(await game.frame(fresh=True))
@@ -646,7 +646,7 @@ async def _approach_feiniao(game, ctl, pixels, *, from_parking, align_endpoint):
         await safe_abort(
             game,
             "overworld_v2_feiniao_not_aligned",
-            "走近飞鸟后仍未确认交互且距旗标上方就位点超过 10 像素，未开始跳攻",
+            "走近飞鸟后仍未确认交互且距旗标重叠位超过 10 像素，未开始跳攻",
             state={"flag_at_walk_end": initial, "steps": corrections, "offset": offset},
         )
     return pixels, offset, corrections, near_prompt
@@ -776,7 +776,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     extended = True
                     await _log(
                         game,
-                        f"{name}跳攻 {count} 次未出一星，重新对齐旗标上方就位点后再打 {JUMP_RETRY_SECONDS:.0f} 秒",
+                        f"{name}跳攻 {count} 次未出一星，重新对齐旗标重叠位后再打 {JUMP_RETRY_SECONDS:.0f} 秒",
                     )
                     for _ in range(6):
                         error = feiniao_error(offset)
@@ -817,7 +817,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                 if realign or drifting:
                     if realign:
                         next_realign = count + JUMP_REALIGN_AT
-                        await _log(game, f"{name}已跳攻 {count} 次未出一星，停下重新对齐旗标上方就位点")
+                        await _log(game, f"{name}已跳攻 {count} 次未出一星，停下重新对齐旗标重叠位")
                         for _ in range(4):
                             error = feiniao_error(offset)
                             if error is None or max(map(abs, error)) <= 3.0:
@@ -836,7 +836,7 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                     key = jump_direction(error, direction)
                     distance = max(map(abs, error))
                     seconds = min(0.45, max(0.08, (distance - 2) * 0.045))
-                    await _log(game, f"跳攻后偏离旗标上方就位点，按 {key.upper()} {seconds:.2f} 秒回位")
+                    await _log(game, f"跳攻后偏离旗标重叠位，按 {key.upper()} {seconds:.2f} 秒回位")
                     await ctl.key_down(key)
                     try:
                         await asyncio.wait({monitor}, timeout=seconds)

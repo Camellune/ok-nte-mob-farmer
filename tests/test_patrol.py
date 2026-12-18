@@ -604,7 +604,7 @@ class _ApproachCtl:
 async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
     game = _ApproachGame([False, False, False, False], [])
     ctl = _ApproachCtl()
-    offsets = [(28.0, 7.0), (17.0, 17.0), (10.0, 12.0)]
+    offsets = [(26.0, -12.0), (-8.0, -18.0), (6.0, -5.0)]
     monkeypatch.setattr(flow, "reference", lambda frame: frame.pixels)
     monkeypatch.setattr(
         flow, "melee_flag_offset", lambda pixels: offsets[min(int(pixels[0]), len(offsets) - 1)]
@@ -612,10 +612,10 @@ async def test_feiniao_approach_walks_until_flag_offset_within_ten(monkeypatch):
     pixels, offset, corrections, near_prompt = await flow._approach_feiniao(
         game, ctl, np.array([0]), from_parking=True, align_endpoint=False
     )
-    assert offset == (10.0, 12.0)
+    assert offset == (6.0, -5.0)
     assert near_prompt is False
-    assert corrections == [("s", 0.6), ("s", 0.25)]
-    assert ctl.holds == [("s", 0.6), ("s", 0.25)]
+    assert corrections == [("s", 0.6), ("w", 0.4)]
+    assert ctl.holds == [("s", 0.6), ("w", 0.4)]
 
 
 async def test_feiniao_approach_stops_when_interaction_prompt_seen(monkeypatch):

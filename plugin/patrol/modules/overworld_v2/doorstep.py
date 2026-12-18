@@ -160,7 +160,7 @@ def _slope_obstacle(point):
     return None
 
 
-async def _back_from_slope_tree(game):
+async def _back_from_slope_tree(game, *, fallback_obstacle=None):
     from .driving import recover_from_stuck
 
     await game.input.release()
@@ -168,7 +168,8 @@ async def _back_from_slope_tree(game):
     game.gate_map_phase = "recovery"
     try:
         before, heading = await vehicle_map_fix(game)
-        obstacle = _slope_obstacle(before)
+        game.ctx.log(f"上坡受阻停车地图实测 {before[0]:.3f},{before[1]:.3f}，车头 {heading:.0f}°")
+        obstacle = _slope_obstacle(before) or fallback_obstacle
         if not obstacle:
             return None
         near_gate_tree = before[0] >= 0.489 and before[1] <= 1.104
@@ -295,7 +296,7 @@ async def _drive_slope(game, launch):
                 obstacle = _slope_obstacle(point)
                 if obstacle and obstacle not in recovered_obstacles:
                     recovered_obstacles.add(obstacle)
-                    settled = await _back_from_slope_tree(game)
+                    settled = await _back_from_slope_tree(game, fallback_obstacle=obstacle)
                     if settled is not None:
                         point, heading = settled
                         fix_seen = None
