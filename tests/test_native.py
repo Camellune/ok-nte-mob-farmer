@@ -199,14 +199,20 @@ async def test_ocr_screen_scaling_and_evidence_mask(tmp_path):
     game, _ = game_stub(tmp_path)
     game.task.executor.next_frame.return_value = np.full((1440, 2560, 4), 253, np.uint8)
     game.task.ocr.return_value = [
-        SimpleNamespace(x=140, y=32, width=104, height=44, name="编 队", confidence=0.92)
+        SimpleNamespace(x=1100, y=572, width=104, height=44, name="编 队", confidence=0.92)
     ]
     hit = await game.find("编队", (0.5, 0.5, 0.25, 0.25))
     assert hit.x == pytest.approx(0.6)
     assert hit.y == pytest.approx(0.55)
     await game.texts((0.5, 0.5, 0.25, 0.25))
     game.task.ocr.assert_called_once()
-    assert game.task.ocr.call_args.kwargs["frame"].shape == (270, 480, 3)
+    assert game.task.ocr.call_args.kwargs["frame"].shape == (1080, 1920, 3)
+    assert (
+        game.task.ocr.call_args.kwargs["x"],
+        game.task.ocr.call_args.kwargs["y"],
+        game.task.ocr.call_args.kwargs["to_x"],
+        game.task.ocr.call_args.kwargs["to_y"],
+    ) == (0.5, 0.5, 0.75, 0.75)
     frame = game.current
     await game.tap(hit.x, hit.y, settle=0)
     assert game.task.click.call_args.args == (1536, 792)

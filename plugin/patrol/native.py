@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .common.account_guard import account_in_use
-from .common.visual import FULL, GameFrame, TextHit, normalized_text, pixel_roi
+from .common.visual import FULL, GameFrame, TextHit, normalized_text
 from .errors import Stopped, TaskError
 from .modules.overworld.overworld_field import field_hud
 from .modules.overworld.overworld_navigation import (
@@ -331,18 +331,32 @@ class NativeGame:
                 raise Stopped(self.input.reason)
             return self.task.ocr(frame=np.ascontiguousarray(pixels), threshold=0.48, target_height=0)
 
+    def _ocr_region(self, pixels, region):
+        x, y, width, height = region
+        with self.ocr_lock:
+            if self.input.reason:
+                raise Stopped(self.input.reason)
+            return self.task.ocr(
+                x=x,
+                y=y,
+                to_x=x + width,
+                to_y=y + height,
+                frame=np.ascontiguousarray(pixels),
+                threshold=0.48,
+                target_height=0,
+            )
+
     async def texts(self, region=FULL, *, fresh=False):
         frame = await self.frame(fresh=fresh)
         if region not in frame.regions:
-            x, y, w, h = pixel_roi(region, 1920, 1080)
-            boxes = self._ocr(frame.pixels[y : y + h, x : x + w])
+            boxes = self._ocr_region(frame.pixels, region)
             self.input.check()
             hits = [
                 TextHit(
                     str(b.name),
                     float(b.confidence),
-                    (x + b.x + b.width / 2) / 1920,
-                    (y + b.y + b.height / 2) / 1080,
+                    (b.x + b.width / 2) / 1920,
+                    (b.y + b.height / 2) / 1080,
                     b.width / 1920,
                     b.height / 1080,
                 )
