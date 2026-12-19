@@ -67,14 +67,14 @@ async def test_upper_tree_backoff_confirms_location_and_actual_motion(monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("start", "cleared", "turn", "seconds"),
+    ("start", "cleared", "turn", "seconds", "scene"),
     [
-        (((0.50097, 1.08704), 48.5), ((0.490, 1.099), 72.0), 31.5, 2.0),
-        (((0.350, 1.166), 15.0), ((0.345, 1.181), 38.0), 80.0, 1.6),
+        (((0.50097, 1.08704), 48.5), ((0.490, 1.099), 72.0), 31.5, 2.0, "slope_gate_tree"),
+        (((0.350, 1.166), 15.0), ((0.345, 1.181), 38.0), 80.0, 1.6, "slope_middle_tree"),
     ],
 )
 async def test_slope_tree_reverses_toward_open_ground_from_measured_pose(
-    monkeypatch, start, cleared, turn, seconds
+    monkeypatch, start, cleared, turn, seconds, scene
 ):
     from plugin.patrol.modules.overworld_v2 import doorstep, driving
 
@@ -86,7 +86,7 @@ async def test_slope_tree_reverses_toward_open_ground_from_measured_pose(
     retreat = AsyncMock()
     monkeypatch.setattr(driving, "recover_from_stuck", retreat)
     assert await doorstep._back_from_slope_tree(game) == cleared
-    retreat.assert_awaited_once_with(game, 1, turn_error=turn, reverse_sec=seconds)
+    retreat.assert_awaited_once_with(game, 1, turn_error=turn, reverse_sec=seconds, scene=scene)
 
 
 @pytest.mark.parametrize(

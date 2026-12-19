@@ -175,10 +175,14 @@ async def _back_from_slope_tree(game, *, fallback_obstacle=None):
         near_gate_tree = before[0] >= 0.489 and before[1] <= 1.104
         if obstacle == "middle_tree":
             game.ctx.log("地图已确认坡中斜树位置，倒出车头后从树的东南侧接回上坡路")
-            await recover_from_stuck(game, 1, turn_error=angle_diff_deg(95.0, heading), reverse_sec=1.6)
+            await recover_from_stuck(
+                game, 1, turn_error=angle_diff_deg(95.0, heading), reverse_sec=1.6, scene="slope_middle_tree"
+            )
         elif near_gate_tree:
             game.ctx.log("门外树旁已核对车位，先直退，倒挡后段把车头转向右侧土路")
-            await recover_from_stuck(game, 1, turn_error=angle_diff_deg(80.0, heading), reverse_sec=2.0)
+            await recover_from_stuck(
+                game, 1, turn_error=angle_diff_deg(80.0, heading), reverse_sec=2.0, scene="slope_gate_tree"
+            )
         else:
             game.ctx.log("上坡末弯停车地图已确认，短倒留出车头向北转弯的空间")
             await recover_from_stuck(
@@ -187,6 +191,7 @@ async def _back_from_slope_tree(game, *, fallback_obstacle=None):
                 turn_error=angle_diff_deg(0.0, heading),
                 reverse_sec=1.2,
                 steer_while_reversing=True,
+                scene="slope_upper_bend",
             )
         point, new_heading = await vehicle_map_fix(game)
         game.gate_obstacle_recoveries.append(

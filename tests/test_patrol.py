@@ -332,6 +332,22 @@ async def test_before_board_failure_restarts_without_dismount(tmp_path, monkeypa
     assert "recovery" not in game.ctx.data["attempts"][0]
 
 
+async def test_recovery_scene_shot_is_capped_and_logged():
+    from plugin.patrol.modules.overworld_v2 import driving
+
+    logs = []
+    game = SimpleNamespace(
+        ctx=SimpleNamespace(log=logs.append),
+        capture_evidence=AsyncMock(return_value="001_recovery.jpg"),
+    )
+    assert await driving.capture_recovery_scene(game, "camp_leg2_wp1") == "001_recovery.jpg"
+    assert game.recovery_scenes == 1
+    assert logs == ["脱困现场已存图 001_recovery.jpg"]
+    game.recovery_scenes = driving.RECOVERY_SCENE_LIMIT
+    assert await driving.capture_recovery_scene(game, "camp_leg2_wp1") is None
+    assert game.capture_evidence.await_count == 1
+
+
 async def test_each_attempt_gets_a_fresh_time_limit(tmp_path, monkeypatch):
     game = _retry_game(tmp_path)
     calls = _fail_until(monkeypatch, "boarding_unconfirmed", "未确认驾驶位", 1, boarded=False)

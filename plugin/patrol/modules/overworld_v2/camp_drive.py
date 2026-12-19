@@ -17,6 +17,7 @@ from .driving import (
     SOUTHEAST_BRIDGE_LEFT_CLEARANCE,
     CruiseResult,
     _bridge_line,
+    capture_recovery_scene,
     recover_from_stuck,
 )
 from .routes import (
@@ -507,9 +508,17 @@ class CampCar:
         return len(changes)
 
 
+def _waypoint_tag(car):
+    if car.waypoint is None:
+        return "camp"
+    leg, index = car.waypoint
+    return f"camp_leg{leg.index}_wp{index}"
+
+
 async def back_to_clearance(car, nose_heading, axis, *, stop_at=None, seconds=None):
     # Short taps moved only .002 on the stopped world map. Free the front
     # wheels by backing far enough to steer from the open dirt road again.
+    await capture_recovery_scene(car.game, _waypoint_tag(car) + "_reverse")
     start = car.position[axis]
     clear_at = start - 0.025 if stop_at is None else stop_at
     direction = 1.0 if clear_at > start else -1.0
@@ -530,6 +539,7 @@ async def back_to_east_apron(car, used, limit):
     """Re-enter from the east bank only after a stopped map confirms usable road."""
     while used < limit:
         used += 1
+        await capture_recovery_scene(car.game, _waypoint_tag(car) + "_east_apron")
         # Leave turning room on the east bank. A later attempt may start there
         # but still need a little more room to correct its lateral position.
         east = max(SOUTHEAST_BRIDGE_APPROACH[0] + 0.010, car.position[0] + 0.012)
@@ -579,7 +589,12 @@ async def reverse_past_obstacle(car, target, used, limit, strikes, *, south_rock
         if level == 0:
             turn = angle_diff_deg(bearing_deg(origin, target), nose)
             await recover_from_stuck(
-                car.game, used, turn_error=turn, reverse_sec=seconds, steer_while_reversing=True
+                car.game,
+                used,
+                turn_error=turn,
+                reverse_sec=seconds,
+                steer_while_reversing=True,
+                scene=_waypoint_tag(car),
             )
             await car.relocalize()
         else:

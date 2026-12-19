@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from dataclasses import dataclass
 
 from ..overworld.overworld_navigation import reference
@@ -14,6 +15,20 @@ PATROL_ROAD_MIN_KMH = 5
 PATROL_ROAD_MAX_KMH = 15
 PATROL_SPEED_CHECK_SEC = 0.16
 SOUTHEAST_BRIDGE_LEFT_CLEARANCE = 0.0035
+RECOVERY_SCENE_LIMIT = 40
+
+
+async def capture_recovery_scene(game, label):
+    if getattr(game, "recovery_scenes", 0) >= RECOVERY_SCENE_LIMIT:
+        return None
+    capture = getattr(game, "capture_evidence", None)
+    if capture is None:
+        return None
+    game.recovery_scenes = getattr(game, "recovery_scenes", 0) + 1
+    name = await capture(f"recovery_{label}_{time.time_ns()}", fresh=True)
+    if name:
+        game.ctx.log(f"脱困现场已存图 {name}")
+    return name
 
 
 def _bridge_line(position, heading, start, end):
@@ -85,11 +100,13 @@ async def recover_from_stuck(
     turn_error: float = 0.0,
     reverse_sec: float = 0.45,
     steer_while_reversing: bool = False,
+    scene: str | None = None,
 ) -> None:
     """Release throttle, short reverse (`S`), and offset steering to clear rock obstacles."""
     ctl = game.input
     await ctl.release()
     game.last_parked_world_map = None
+    await capture_recovery_scene(game, scene or "stuck")
     if at_entry:
         reverse_sec = min(reverse_sec, 0.65 if abs(turn_error) >= 45 else 0.15)
     steer_key = ("a" if turn_error > 0 else "d") if abs(turn_error) > 10 else None
