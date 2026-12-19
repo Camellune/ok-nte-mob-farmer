@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -329,6 +330,22 @@ async def test_before_board_failure_restarts_without_dismount(tmp_path, monkeypa
     assert len(calls) == 2
     recovery.assert_not_awaited()
     assert "recovery" not in game.ctx.data["attempts"][0]
+
+
+async def test_each_attempt_gets_a_fresh_time_limit(tmp_path, monkeypatch):
+    game = _retry_game(tmp_path)
+    calls = _fail_until(monkeypatch, "boarding_unconfirmed", "未确认驾驶位", 1, boarded=False)
+    seen = []
+    real = asyncio.timeout
+
+    def record(seconds):
+        seen.append(seconds)
+        return real(seconds)
+
+    monkeypatch.setattr(run.asyncio, "timeout", record)
+    assert await run.execute(game) == "完成"
+    assert len(calls) == 2
+    assert seen == [30 * 60, 30 * 60]
 
 
 async def test_retry_cap_stops_after_three(tmp_path, monkeypatch):

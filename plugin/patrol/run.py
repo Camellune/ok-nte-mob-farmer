@@ -39,6 +39,15 @@ async def verify_machine(game):
         return "自检通过，模型、截图和 OCR 可用"
 
 
+async def _round_with_limit(game, opt, run, attempt):
+    try:
+        async with asyncio.timeout(opt.minutes * 60):
+            return await one_round(game, opt, run, attempt)
+    except TimeoutError as err:
+        game.input.stop("已到本轮时限")
+        raise Stopped("已到本轮时限，已松键，请核对现场") from err
+
+
 async def execute(game):
     run, opt = game.ctx, game.options
     if summary := await verify_machine(game):
@@ -52,7 +61,7 @@ async def execute(game):
             attempt["retry"] = number - 1
         run.data["attempts"].append(attempt)
         try:
-            summary = await one_round(game, opt, run, attempt)
+            summary = await _round_with_limit(game, opt, run, attempt)
         except TaskError as error:
             attempt["failure"] = {
                 "attempt": number,
@@ -200,15 +209,11 @@ async def run_guarded(game):
 
     work = asyncio.create_task(protected())
     try:
-        async with asyncio.timeout(game.options.minutes * 60):
-            while not work.done():
-                game.input.check()
-                await asyncio.wait({work}, timeout=0.05)
+        while not work.done():
             game.input.check()
-            return await work
-    except TimeoutError as err:
-        game.input.stop("已到本轮时限")
-        raise Stopped("已到本轮时限，已松键，请核对现场") from err
+            await asyncio.wait({work}, timeout=0.05)
+        game.input.check()
+        return await work
     finally:
         if not work.done():
             work.cancel()
