@@ -43,11 +43,12 @@ def test_paired_measurement_anchors_gate_landmark_zoom():
 
 
 def test_slope_limits_speed_early_before_upper_bend():
-    from plugin.patrol.modules.overworld_v2.doorstep import _course
+    from plugin.patrol.modules.overworld_v2.doorstep import _slope_speed_limit
 
-    assert _course("上坡", (0.374, 1.176), 56.0)[2] == 40.0
-    assert _course("上坡", (0.405, 1.158), 56.0)[2] == 40.0
-    assert _course("上坡", (0.300, 1.250), 50.0)[2] == 54.0
+    assert _slope_speed_limit("上坡", (0.374, 1.176), 54.0, 8.0) == 38.0
+    assert _slope_speed_limit("上坡", (0.405, 1.158), 43.0, 8.0) == 31.0
+    assert _slope_speed_limit("上坡", (0.300, 1.250), 54.0, 8.0) == 30.0
+    assert _slope_speed_limit("上坡", (0.404, 1.179), 54.0, 70.0) == 18.0
 
 
 def test_registration_agrees_with_two_parked_world_map_positions():

@@ -10,7 +10,7 @@ from ...errors import TaskError
 from ..overworld.overworld_patrol import arrow
 from .departure import westbound_pickup
 from .parking import DOORSTEP, align_parking
-from .routes import angle_diff_deg, bearing_deg, distance, segment_progress
+from .routes import angle_diff_deg, bearing_deg, distance, path_progress, segment_progress
 from .south_gate import _parking_hud_after_map
 from .speed_control import dashboard_kmh
 from .vehicle_control import (
@@ -103,6 +103,34 @@ def _slope_aim(point):
     return DOORSTEP.point
 
 
+def _northbound_aim(point):
+    aim = bearing_deg(point, SLOPE[0])
+    lateral = point[0] - SLOPE[0][0]
+    if abs(lateral) > 0.0075:
+        correction = min(12.0, (abs(lateral) - 0.0075) * 1800.0)
+        aim += -correction if lateral > 0 else correction
+    return aim
+
+
+def _slope_speed_limit(stage, point, desired_speed, error):
+    if stage == "帐篷西侧向北":
+        return min(desired_speed, 32.0)
+    if stage == "上坡":
+        if 0.30 <= point[0] < 0.405 and 1.18 <= point[1] <= 1.25:
+            desired_speed = min(desired_speed, 30.0)
+        elif point[0] >= 0.405:
+            desired_speed = min(desired_speed, 31.0)
+        elif point[0] >= 0.34:
+            desired_speed = min(desired_speed, 38.0)
+    if stage in ("上坡", "门前") and abs(error) >= 45.0:
+        return min(desired_speed, 18.0)
+    return desired_speed
+
+
+def _slope_turn_guard(stage, error, speed):
+    return stage in ("帐篷西侧向北", "上坡", "门前") and abs(error) >= 45.0 and speed > 18.0
+
+
 def _position_fix(pixels, speed):
     paired = moving_gate_position(pixels, speed)
     if paired is not None:
@@ -144,17 +172,22 @@ def _course(stage, point, heading):
     if stage == "帐篷西端右转":
         return stage, 0.0, 43.0
     if stage == "帐篷西侧向北":
-        return stage, 0.0, 46.0
+        return stage, _northbound_aim(point), 32.0
     if point[1] > 1.125:
-        bend_speed = 40.0 if point[0] >= 0.38 or point[1] <= 1.19 else 54.0
+        bend_speed = 43.0 if point[0] >= 0.405 else 54.0
         return stage, bearing_deg(point, _slope_aim(point)), bend_speed
     ahead = point[1] - DOORSTEP.point[1]
     return "门前", bearing_deg(point, _slope_aim(point)), min(35.0, max(9.0, ahead * 300.0))
 
 
 def _slope_obstacle(point):
+    lane = path_progress(point, SLOPE)
+    if 0.30 <= point[0] <= 0.38 and 1.18 <= point[1] <= 1.25 and lane["deviation"] > 0.012:
+        return "lower_slope_off_lane"
     if 0.320 < point[0] < 0.385 and 1.145 < point[1] < 1.197:
         return "middle_tree"
+    if 0.385 <= point[0] <= 0.445 and 1.14 < point[1] < 1.19:
+        return "upper_approach"
     if 0.445 < point[0] < 0.53 and 1.08 < point[1] < 1.17:
         return "upper_bend"
     return None
@@ -173,7 +206,19 @@ async def _back_from_slope_tree(game, *, fallback_obstacle=None):
         if not obstacle:
             return None
         near_gate_tree = before[0] >= 0.489 and before[1] <= 1.104
-        if obstacle == "middle_tree":
+        if obstacle == "lower_slope_off_lane":
+            lane = path_progress(before, SLOPE)
+            aim = bearing_deg(before, lane["closest"])
+            game.ctx.log("上坡已偏离记录车道，先沿安全点方向倒出并重新读大地图")
+            await recover_from_stuck(
+                game,
+                1,
+                turn_error=angle_diff_deg(aim, heading),
+                reverse_sec=1.8,
+                steer_while_reversing=True,
+                scene="slope_off_lane",
+            )
+        elif obstacle == "middle_tree":
             game.ctx.log("地图已确认坡中斜树位置，倒出车头后从树的东南侧接回上坡路")
             await recover_from_stuck(
                 game, 1, turn_error=angle_diff_deg(95.0, heading), reverse_sec=1.6, scene="slope_middle_tree"
@@ -203,7 +248,9 @@ async def _back_from_slope_tree(game, *, fallback_obstacle=None):
                 "heading_after": new_heading,
             }
         )
-        if distance(before, point) < 0.006:
+        if distance(before, point) < 0.006 or (
+            obstacle == "lower_slope_off_lane" and path_progress(point, SLOPE)["deviation"] > 0.012
+        ):
             return None
         return point, new_heading
     finally:
@@ -269,6 +316,15 @@ async def _drive_slope(game, launch):
                 point = tuple(a + 0.35 * (b - a) for a, b in zip(point, fix))
             stage, aim, desired_speed = _course(stage, point, heading)
             game.gate_drive_stage = stage
+            if stage in ("上坡", "门前"):
+                lane = path_progress(point, SLOPE)
+                if lane["deviation"] > 0.010:
+                    aim = bearing_deg(point, lane["closest"])
+                    desired_speed = min(desired_speed, 18.0 if lane["deviation"] > 0.014 else 24.0)
+                    if now - last_log >= 0.8:
+                        game.ctx.log(
+                            f"{stage}偏离记录坡线 {lane['deviation']:.3f}，回指安全点，限速 {desired_speed:.0f}"
+                        )
             if stage == "门前" and point[1] <= DOORSTEP.point[1] + DOORSTEP_BRAKE_MARGIN + max(
                 0.003, speed * 0.00038
             ):
@@ -329,11 +385,21 @@ async def _drive_slope(game, launch):
                 lead_yaw = max(-18.0, min(18.0, 0.22 * yaw_change / max(0.08, now - last_yaw)))
                 last_yaw = now
             error = angle_diff_deg(aim, heading + lead_yaw)
+            desired_speed = _slope_speed_limit(stage, point, desired_speed, error)
+            turn_guard = _slope_turn_guard(stage, error, speed)
             if abs(error) > 42.0 and stage != "帐篷西端右转":
-                desired_speed = min(desired_speed, 29.0)
-            steer = ("d" if error > 0 else "a") if abs(error) > 4.5 and now - last_yaw < 0.65 else None
+                desired_speed = min(desired_speed, 24.0)
+            steer = (
+                ("d" if error > 0 else "a")
+                if not turn_guard and abs(error) > 4.5 and now - last_yaw < 0.65
+                else None
+            )
             keys = set()
-            if steer is not None:
+            if turn_guard:
+                keys.add("Space")
+                if now - last_log >= 0.8:
+                    game.ctx.log(f"{stage}大角度偏航 {error:.0f}°，先刹车降速再转向")
+            elif steer is not None:
                 keys.add(steer)
             brake_margin = 8.0 if stage in ("上坡", "门前") else 13.0
             if speed < desired_speed or ("w" in ctl.held and speed < desired_speed + 3.0):

@@ -113,7 +113,7 @@ def driving_target(position, points, index, lookahead):
     return points[-1]
 
 
-def passed_bend(point, start, end, following, radius):
+def passed_bend(point, start, end, following, radius, *, axis_radius=None):
     # The southern ramp runs due north. Its ordinary arrival radius starts on
     # the incline, where braking can strand the front axle. Cross the crest first.
     if end == CAMP_SOUTH_RAMP_CREST and point[1] > end[1]:
@@ -124,11 +124,14 @@ def passed_bend(point, start, end, following, radius):
         if point[0] >= end[0] and 0.653 <= point[1] <= 0.682:
             # The eastbound car has passed this marker on the clear side.
             return True
+    def on_axis():
+        return axis_radius is None or segment_progress(point, start, end)["deviation"] <= axis_radius
+
     if distance(point, end) <= radius:
-        return True
+        return on_axis()
     here = segment_progress(point, start, end)
     if here["t_raw"] >= 1.0 and here["deviation"] <= radius * 1.5:
-        return True
+        return on_axis()
     if following is None:
         return False
     ahead = segment_progress(point, end, following)
@@ -136,6 +139,7 @@ def passed_bend(point, start, end, following, radius):
         here["t_raw"] > 0.65
         and ahead["t_raw"] > 0.08
         and ahead["deviation"] < min(radius * 1.5, here["deviation"])
+        and on_axis()
     )
 
 
@@ -377,6 +381,8 @@ class CampCar:
             CAMP_SOUTH_RAMP_CREST: "camp_south_ramp_crest",
         }
         prefix = stop_labels.get(leg.points[index]) or {
+            (3, 8): "camp_west_road",
+            (4, 7): "camp_north_road",
             (9, 2): "camp_bridge_stop",
             (11, 2): "camp_bridge_stop",
             (14, 2): "camp_northbound_lane",
@@ -583,6 +589,7 @@ async def reverse_past_obstacle(car, target, used, limit, strikes, *, south_rock
     angle = math.radians(nose)
     forward = (math.sin(angle), -math.cos(angle))
     axis = 0 if abs(forward[0]) >= abs(forward[1]) else 1
+    stalls = 0
     while True:
         level = min(strikes - 1 + int(south_rock), len(CAMP_REVERSE_LIMITS) - 1)
         seconds, clearance = CAMP_REVERSE_LIMITS[level]
@@ -608,6 +615,12 @@ async def reverse_past_obstacle(car, target, used, limit, strikes, *, south_rock
         if backed >= clearance - 0.003 or used >= limit:
             car.game.ctx.log(f"停车地图确认实退 {backed:.3f}，本次目标 {clearance:.3f}")
             return used, strikes
+        stalls = stalls + 1 if backed < 0.003 else 0
+        if stalls >= 2 and not south_rock:
+            waypoint = getattr(car, "waypoint", None)
+            if waypoint and waypoint[0].index == 14 and waypoint[1] >= 5:
+                if await rejoin_northeast_staging_after_stall(car):
+                    return used, strikes
         used += 1
         strikes += 1
 
@@ -661,6 +674,60 @@ async def pull_forward_from_reverse(car, aim, *, travel, seconds):
     await car.relocalize()
 
 
+async def rejoin_northeast_staging_after_stall(car):
+    waypoint = getattr(car, "waypoint", None)
+    if not waypoint:
+        return False
+    leg, index = waypoint
+    if getattr(leg, "index", None) != 14 or index < 5:
+        return False
+    staging_index = max(1, index - 2)
+    staging = leg.points[staging_index]
+    start = car.position
+    await car.game.input.release()
+    await _brake_to_rest(car.game, "Space")
+    base_aim = bearing_deg(start, staging)
+    for attempt, offset in enumerate((0.0, 28.0), 1):
+        aim = (base_aim + offset) % 360.0
+        car.game.ctx.log(f"中央东北角零速无位移，释放后前进调位 {attempt}/2，目标路段 {staging_index}")
+        before = car.position
+        await pull_forward_from_reverse(car, aim, travel=0.018, seconds=4.0)
+        moved = distance(before, car.position)
+        location = path_progress(car.position, leg.points)
+        if (
+            moved >= 0.010
+            and distance(car.position, staging) <= 0.024
+            and location["deviation"] <= 0.016
+        ):
+            car._camp_route_rejoin_index = staging_index + 1
+            car._camp_route_rejoin_attempts = attempt
+            car.game.ctx.log(f"中央东北角已从安全回退点接回，停车地图位移 {moved:.3f}")
+            return True
+        car.game.ctx.log(f"中央东北角前进调位 {attempt}/2 未确认位移 {moved:.3f}，保留停车地图")
+    car._camp_route_rejoin_attempts = 2
+    return False
+
+
+async def rejoin_route_axis_after_map_fix(car, leg, axis_radius):
+    location = path_progress(car.position, leg.points)
+    if location["deviation"] <= axis_radius or location["segment_index"] != len(leg.points) - 2:
+        return False
+    segment = location["segment_index"]
+    closest = segment_progress(car.position, leg.points[segment], leg.points[segment + 1])["closest"]
+    gap = distance(car.position, closest)
+    if not 0.006 <= gap <= 0.030:
+        return False
+    aim = bearing_deg(car.position, closest)
+    car.game.ctx.log(f"营内段交接偏离路轴 {location['deviation']:.3f}，前进回到路心后复核")
+    await pull_forward_from_reverse(car, aim, travel=min(0.020, gap), seconds=4.0)
+    fixed = path_progress(car.position, leg.points)
+    if fixed["deviation"] > axis_radius:
+        car.game.ctx.log(f"营内段交接前进后仍偏离路轴 {fixed['deviation']:.3f}")
+        return False
+    car.game.ctx.log(f"营内段交接已回到路轴，偏差 {fixed['deviation']:.3f}")
+    return True
+
+
 async def return_to_northeast_runup(car):
     # Once east of the bay, another eastbound reverse only increases the error.
     # Use forward gear on the dirt until there is room to reverse from its west end.
@@ -700,6 +767,7 @@ async def drive_leg(car, leg, following, first, final, retries):
     backed_off_southwest_barracks = False
     bypassed_north_rock = False
     reaim_retried = False
+    handoff_fix_used = False
     south_ramp = CAMP_SOUTH_RAMP_CREST in leg.points
     north_return = leg.index == 5 and leg.terrain == "road"
     north_checked = False
@@ -849,7 +917,12 @@ async def drive_leg(car, leg, following, first, final, retries):
         )
         east_stop = target == CAMP_NORTHEAST_BAY
         east_beyond_lane = east_stop and northeast_reverse_needs_runup(point, car.heading)
-        reached = passed_bend(point, points[index - 1], target, exit_point, radius)
+        handoff_axis_radius = (
+            0.010 if leg.index == 1 and index == len(leg.points) - 1 and following else None
+        )
+        reached = passed_bend(
+            point, points[index - 1], target, exit_point, radius, axis_radius=handoff_axis_radius
+        )
         if northeast_deck:
             along, bridge_course, aligned = northeast_bridge_guidance(point, car.heading)
             leaving = target == NORTHEAST_BRIDGE_EXIT
@@ -1006,14 +1079,16 @@ async def drive_leg(car, leg, following, first, final, retries):
             active_since = last_progress = time.monotonic()
             progress_at = point
             continue
-        if distance(progress_at, point) >= 0.009:
+        if car.speed > 0.0 and distance(progress_at, point) >= 0.009:
             progress_at, last_progress = point, now
         deviation = segment_progress(point, points[index - 1], target)["deviation"]
         blocked = now - last_progress > 3.8
         if not northeast_deck and (blocked or deviation > 0.075 or now - active_since > 14.0):
             await car.relocalize()
             point = car.position
-            at_waypoint = passed_bend(point, points[index - 1], target, exit_point, radius)
+            at_waypoint = passed_bend(
+                point, points[index - 1], target, exit_point, radius, axis_radius=handoff_axis_radius
+            )
             if central_parking:
                 if distance(point, target) <= 0.018:
                     parking_checks += 1
@@ -1023,6 +1098,12 @@ async def drive_leg(car, leg, following, first, final, retries):
                 at_waypoint = (at_waypoint or beyond_bridge_entrance(point, leg.points[2])) and abs(
                     angle_diff_deg(SOUTHEAST_BRIDGE_AXIS, car.heading)
                 ) <= 18.0
+            if handoff_axis_radius is not None and not at_waypoint and not handoff_fix_used:
+                handoff_fix_used = True
+                if await rejoin_route_axis_after_map_fix(car, leg, handoff_axis_radius):
+                    progress_at = car.position
+                    active_since = last_progress = time.monotonic()
+                    continue
             if at_waypoint:
                 continue
             if southeast_deck and index <= 2 and (blocked or unsafe_bridge_entry(point, car.heading)):
@@ -1340,6 +1421,12 @@ async def drive_leg(car, leg, following, first, final, retries):
                 recoveries, same_spot_strikes = await reverse_past_obstacle(
                     car, target, recoveries, retries, same_spot_strikes, south_rock=at_south_rock
                 )
+                rejoin_index = getattr(car, "_camp_route_rejoin_index", None)
+                if rejoin_index is not None:
+                    index = rejoin_index
+                    recoveries += getattr(car, "_camp_route_rejoin_attempts", 1)
+                    car._camp_route_rejoin_index = None
+                    game.ctx.log(f"中央东北角脱困后接回第 {leg.index} 段折点 {index}")
                 if at_south_rock and car.position[0] < 0.451:
                     outside_point = (
                         CAMP_SOUTH_ROCK_OUTSIDE if car.position[0] < 0.444 else CAMP_SOUTH_ROCK_EXIT

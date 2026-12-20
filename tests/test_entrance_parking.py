@@ -32,11 +32,54 @@ def test_upper_hill_turns_north_before_the_tree_seen_in_round_16():
     from plugin.patrol.modules.overworld_v2 import doorstep
 
     _, aim, speed = doorstep._course("上坡", (0.439, 1.132), 72.0)
-    assert aim < 65.0 and speed == 40.0
+    assert aim < 65.0 and speed == 43.0
     _, _, lower_speed = doorstep._course("上坡", (0.352, 1.183), 65.0)
-    assert lower_speed == 40.0
+    assert lower_speed == 54.0
     _, _, early_speed = doorstep._course("上坡", (0.300, 1.250), 65.0)
     assert early_speed == 54.0
+
+
+def test_northbound_lane_correction_turns_back_before_the_fence():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    centered = doorstep._northbound_aim((0.102, 1.560))
+    east_of_lane = doorstep._northbound_aim((0.112, 1.560))
+    west_of_lane = doorstep._northbound_aim((0.094, 1.560))
+    assert east_of_lane < centered < west_of_lane
+    assert centered == pytest.approx(0.0, abs=2.0)
+    _, north_aim, north_speed = doorstep._course("帐篷西侧向北", (0.118238, 1.590596), 1.3)
+    assert north_aim < -5.0 and north_speed == 32.0
+
+
+@pytest.mark.parametrize(
+    ("stage", "point", "desired", "error", "expected"),
+    [
+        ("上坡", (0.352, 1.183), 54.0, 8.0, 30.0),
+        ("上坡", (0.439, 1.132), 43.0, 8.0, 31.0),
+        ("上坡", (0.404, 1.179), 54.0, 70.0, 18.0),
+        ("门前", (0.519, 1.066), 35.0, -52.0, 18.0),
+    ],
+)
+def test_gate_slope_speed_limit_precedes_steering(stage, point, desired, error, expected):
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    assert doorstep._slope_speed_limit(stage, point, desired, error) == expected
+
+
+def test_gate_slope_turn_guard_brakes_before_large_steering_error():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    assert doorstep._slope_turn_guard("上坡", 70.0, 19.0) is True
+    assert doorstep._slope_turn_guard("上坡", -70.0, 18.0) is False
+    assert doorstep._slope_turn_guard("帐篷西侧向北", 70.0, 48.0) is True
+
+
+def test_lower_slope_off_lane_is_classified_before_the_car_reaches_the_trees():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    assert doorstep._slope_obstacle((0.3335237202804915, 1.220561891816048)) == "lower_slope_off_lane"
+    assert doorstep._slope_obstacle((0.404, 1.179)) == "upper_approach"
+    assert doorstep._slope_obstacle((0.31, 1.222)) is None
 
 
 def test_gate_bend_leaves_room_on_both_sides_of_the_successful_line():

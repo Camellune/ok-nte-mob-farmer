@@ -602,6 +602,7 @@ JUMP_ALIGN_OFFSET = 17.0
 JUMP_CORRECTION_INTERVAL = 3
 JUMP_REALIGN_AT = 20
 JUMP_ATTACK_SECONDS = 75.0
+JUMP_ATTACK_MAX_COUNT = 60
 JUMP_RETRY_SECONDS = 30.0
 JUMP_DEBUG_EVERY = 10
 CAMP_WALK = (("w", 16.4), ("d", 0.43), ("w", 0.51))
@@ -722,6 +723,37 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
             "named_interaction": near_prompt,
             "flag_at_attack": align_offset,
         }
+        try:
+            reward_closed = await game.dismiss_reward(fresh=True)
+        except TaskError as error:
+            await safe_abort(
+                game,
+                "overworld_v2_reward_overlay_unclosed",
+                "攻击前奖励弹窗未确认关闭，已停止攻击",
+                state={"reward_error": error.code, "reward_details": error.details},
+            )
+        if reward_closed:
+            frame = await game.frame(fresh=True)
+            pixels = reference(frame)
+            party = read_party_vitality(pixels)
+            if not field_hud(pixels) or party.active_slot != pickup_member(game)[0]:
+                await safe_abort(
+                    game,
+                    "overworld_v2_reward_overlay_state_unconfirmed",
+                    "奖励弹窗关闭后未确认大世界 HUD 和角色状态，已停止攻击",
+                    state={"reward_closed": True, "active_slot": party.active_slot},
+                )
+            refreshed_offset = melee_flag_offset(pixels)
+            if refreshed_offset is None:
+                await safe_abort(
+                    game,
+                    "overworld_v2_reward_overlay_flag_unconfirmed",
+                    "奖励弹窗关闭后未重新确认飞鸟旗标，已停止攻击",
+                    state={"reward_closed": True, "active_slot": party.active_slot},
+                )
+            approach["flag_at_attack"] = refreshed_offset
+            align_offset = refreshed_offset
+            await _log(game, "已确认奖励弹窗关闭并刷新大世界 HUD，允许开始攻击")
         await _log(
             game,
             f"近旗补步 {len(corrections)} 次，" + ("已看到飞鸟交互" if near_prompt else "按小地图旗标就位"),
@@ -770,13 +802,14 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
             next_realign = JUMP_REALIGN_AT
             next_debug = JUMP_DEBUG_EVERY
             while not monitor.done():
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= deadline or (not extended and count >= JUMP_ATTACK_MAX_COUNT):
                     if extended:
                         break
                     extended = True
                     await _log(
                         game,
-                        f"{name}跳攻 {count} 次未出一星，重新对齐旗标重叠位后再打 {JUMP_RETRY_SECONDS:.0f} 秒",
+                        f"{name}跳攻 {count} 次 {time.monotonic() - attack_started:.1f} 秒未出一星，"
+                        f"重新对齐旗标重叠位后再打 {JUMP_RETRY_SECONDS:.0f} 秒",
                     )
                     for _ in range(6):
                         error = feiniao_error(offset)
@@ -878,7 +911,17 @@ async def stage_trigger_wanted(game, *, method="npc_attack", from_parking=True, 
                 game,
                 "overworld_v2_wanted_unconfirmed",
                 "飞鸟跳攻后未确认一星，已停止攻击",
-                state={"npc": npc, "jump_attacks": count, "approach": approach, "last_offset": offset},
+                state={
+                    "npc": npc,
+                    "jump_attacks": count,
+                    "approach": approach,
+                    "last_offset": offset,
+                    "attack_limit": {
+                        "max_count": JUMP_ATTACK_MAX_COUNT,
+                        "max_seconds": JUMP_ATTACK_SECONDS,
+                        "reached": count >= JUMP_ATTACK_MAX_COUNT,
+                    },
+                },
             )
         attack_seconds = round(time.monotonic() - attack_started, 2)
         result = await _return_from_feiniao(game, token, method, npc, count, stars)
