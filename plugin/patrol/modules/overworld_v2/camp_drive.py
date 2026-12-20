@@ -590,6 +590,7 @@ async def reverse_past_obstacle(car, target, used, limit, strikes, *, south_rock
     forward = (math.sin(angle), -math.cos(angle))
     axis = 0 if abs(forward[0]) >= abs(forward[1]) else 1
     stalls = 0
+    rejoin_tried = False
     while True:
         level = min(strikes - 1 + int(south_rock), len(CAMP_REVERSE_LIMITS) - 1)
         seconds, clearance = CAMP_REVERSE_LIMITS[level]
@@ -616,9 +617,10 @@ async def reverse_past_obstacle(car, target, used, limit, strikes, *, south_rock
             car.game.ctx.log(f"停车地图确认实退 {backed:.3f}，本次目标 {clearance:.3f}")
             return used, strikes
         stalls = stalls + 1 if backed < 0.003 else 0
-        if stalls >= 2 and not south_rock:
+        if stalls >= 2 and not south_rock and not rejoin_tried:
             waypoint = getattr(car, "waypoint", None)
             if waypoint and waypoint[0].index == 14 and waypoint[1] >= 5:
+                rejoin_tried = True
                 if await rejoin_northeast_staging_after_stall(car):
                     return used, strikes
         used += 1
