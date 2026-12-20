@@ -56,3 +56,9 @@ async def test_rejoin_route_axis_after_map_fix_returns_false_when_already_on_axi
     leg = routes.build_demo_route()[0]
     car = camp_drive.CampCar(SimpleNamespace(ctx=SimpleNamespace(log=Mock())), None, leg.points[-2], 0.0)
     assert await camp_drive.rejoin_route_axis_after_map_fix(car, leg, 0.010) is False
+
+def test_path_progress_exposes_the_closest_point_on_the_polyline():
+    line = ((0.0, 0.0), (1.0, 0.0))
+    result = routes.path_progress((0.5, 0.3), line)
+    assert result["closest"] == pytest.approx((0.5, 0.0))
+    assert routes.path_progress((0.2, 0.4), ((0.2, 0.5),))["closest"] == (0.2, 0.5)

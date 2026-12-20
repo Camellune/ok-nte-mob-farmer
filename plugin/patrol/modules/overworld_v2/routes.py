@@ -593,6 +593,7 @@ def path_progress(point: Point, waypoints: Sequence[Point]) -> dict:
         return {
             "segment_index": 0,
             "t": 0.0,
+            "closest": waypoints[0] if waypoints else point,
             "deviation": dist,
             "completed_length": 0.0,
             "remaining_length": dist,
@@ -615,6 +616,7 @@ def path_progress(point: Point, waypoints: Sequence[Point]) -> dict:
     return {
         "segment_index": best_index,
         "t": best_proj["t_clamped"],
+        "closest": best_proj["closest"],
         "deviation": best_proj["deviation"],
         "completed_length": completed,
         "remaining_length": remaining,
