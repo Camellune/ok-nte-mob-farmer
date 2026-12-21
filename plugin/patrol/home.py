@@ -34,6 +34,19 @@ ARRIVAL_TIMEOUT = 120.0
 _CACHE = {}
 
 
+def _log(game, message):
+    log = getattr(getattr(game, "ctx", None), "log", None)
+    if callable(log):
+        log(message)
+
+
+async def _shot(game, label):
+    capture = getattr(game, "capture_evidence", None)
+    if capture is None:
+        return None
+    return await capture(f"home_{label}", fresh=True)
+
+
 def _template(name):
     image = _CACHE.get(name)
     if image is None:
@@ -96,16 +109,23 @@ def _lock_region(row):
 
 async def _open_house_panel(game):
     if await _look(game, "house_panel", TOP_LEFT) is not None:
+        _log(game, "回家：已在房产面板")
         return
     if await _look(game, "f5", TOP_LEFT) is None:
         await game.press("F5", settle=0.8)
         if await _wait_for(game, "f5", TOP_LEFT, F5_TIMEOUT) is None:
             await game.press("F5", settle=0.8)
             if await _wait_for(game, "f5", TOP_LEFT, F5_TIMEOUT) is None:
+                await _shot(game, "f5_panel_missing")
                 raise TaskError("home_f5_panel_missing", "按 F5 后未识别到主面板")
+    _log(game, "回家：已识别到都市闲趣面板，点击房产入口")
+    await _shot(game, "f5_panel")
     await game.tap(*HOUSE_BUTTON, settle=1.0)
+    await _shot(game, "house_entry_tapped")
     if await _wait_for(game, "house_panel", TOP_LEFT, PANEL_TIMEOUT) is None:
+        await _shot(game, "house_panel_missing")
         raise TaskError("home_house_panel_missing", "点击房产入口后未识别到房产面板")
+    _log(game, "回家：已识别到房产面板")
 
 
 async def _depart_home(game):
@@ -115,6 +135,7 @@ async def _depart_home(game):
             continue
         attempted = True
         y = CARD_TOP + CARD_GAP * row
+        _log(game, f"回家：房产面板第 {row + 1} 张卡片可点，选中并点出发")
         await game.tap(CARD_X, y, settle=1.0)
         await game.tap(*DEPART_BUTTON, settle=1.0)
         if await _wait_gone(game, "house_panel", TOP_LEFT, DEPART_TIMEOUT):
@@ -128,6 +149,7 @@ async def _confirm_travel(game):
     hit = await _wait_for(game, "teleport", BOTTOM_RIGHT, TRAVEL_TIMEOUT)
     if hit is None:
         raise TaskError("home_travel_button_missing", "未识别到传送按钮")
+    _log(game, "回家：已识别到传送按钮，点击传送")
     await game.tap(hit["x"], hit["y"], settle=0.8)
     if not await _wait_gone(game, "teleport", BOTTOM_RIGHT, DEPART_TIMEOUT):
         await game.tap(hit["x"], hit["y"], settle=0.8)
@@ -137,7 +159,12 @@ async def _confirm_travel(game):
 
 
 async def go_home(game):
-    await _open_house_panel(game)
-    row = await _depart_home(game)
-    await _confirm_travel(game)
+    try:
+        await _open_house_panel(game)
+        row = await _depart_home(game)
+        await _confirm_travel(game)
+    except TaskError as error:
+        await _shot(game, f"failed_{error.code}")
+        _log(game, f"回家失败：{error.message}")
+        raise
     return {"ok": True, "house_row": row, "arrival": "confirmed"}

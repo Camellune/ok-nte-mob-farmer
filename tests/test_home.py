@@ -311,3 +311,29 @@ async def test_successful_execute_keeps_summary_when_home_fails(tmp_path, monkey
     assert await run.execute(game) == "完成"
     assert game.ctx.data["attempts"][0]["home"]["ok"] is False
     assert game.ctx.data["attempts"][0]["home"]["error"] == "home_f5_panel_missing"
+
+
+async def test_go_home_captures_home_screenshots_when_house_panel_missing(monkeypatch):
+    game = FakeHomeGame()
+    game.state = "f5"
+    shots = []
+
+    async def capture(label, **kwargs):
+        shots.append(label)
+        return "shot.jpg"
+
+    game.capture_evidence = capture
+    monkeypatch.setattr(home, "_look", fake_look(game))
+    monkeypatch.setattr(home, "PANEL_TIMEOUT", 0.01)
+
+    async def ignore_house_tap(x, y, settle=0.8):
+        game.taps.append((x, y))
+
+    game.tap = ignore_house_tap
+    with pytest.raises(TaskError) as error:
+        await home.go_home(game)
+    assert error.value.code == "home_house_panel_missing"
+    assert "home_f5_panel" in shots
+    assert "home_house_entry_tapped" in shots
+    assert "home_house_panel_missing" in shots
+    assert "home_failed_home_house_panel_missing" in shots
