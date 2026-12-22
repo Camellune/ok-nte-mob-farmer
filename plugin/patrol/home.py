@@ -27,6 +27,8 @@ CARD_ROWS = 4
 DEPART_BUTTON = (0.891, 0.951)
 F5_TIMEOUT = 6.0
 PANEL_TIMEOUT = 8.0
+HOUSE_ENTRY_TAPS = 3
+HOUSE_ENTRY_WAIT = 0.5
 DEPART_TIMEOUT = 12.0
 TRAVEL_TIMEOUT = 15.0
 ARRIVAL_TIMEOUT = 120.0
@@ -120,12 +122,20 @@ async def _open_house_panel(game):
                 raise TaskError("home_f5_panel_missing", "按 F5 后未识别到主面板")
     _log(game, "回家：已识别到都市闲趣面板，点击房产入口")
     await _shot(game, "f5_panel")
-    await game.tap(*HOUSE_BUTTON, settle=1.0)
-    await _shot(game, "house_entry_tapped")
-    if await _wait_for(game, "house_panel", TOP_LEFT, PANEL_TIMEOUT) is None:
-        await _shot(game, "house_panel_missing")
-        raise TaskError("home_house_panel_missing", "点击房产入口后未识别到房产面板")
-    _log(game, "回家：已识别到房产面板")
+    for attempt in range(1, HOUSE_ENTRY_TAPS + 1):
+        await game.tap(*HOUSE_BUTTON, settle=HOUSE_ENTRY_WAIT)
+        if attempt == 1:
+            await _shot(game, "house_entry_tapped")
+        if attempt < HOUSE_ENTRY_TAPS:
+            hit = await _look(game, "house_panel", TOP_LEFT)
+        else:
+            hit = await _wait_for(game, "house_panel", TOP_LEFT, PANEL_TIMEOUT)
+        if hit is not None:
+            _log(game, f"回家：第 {attempt} 次点击房产入口后已识别到房产面板")
+            return
+        _log(game, f"回家：第 {attempt} 次点击房产入口后 {HOUSE_ENTRY_WAIT * 1000:.0f} 毫秒内未见房产面板")
+    await _shot(game, "house_panel_missing")
+    raise TaskError("home_house_panel_missing", "点击房产入口后未识别到房产面板")
 
 
 async def _depart_home(game):

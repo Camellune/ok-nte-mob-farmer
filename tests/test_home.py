@@ -91,12 +91,35 @@ async def test_go_home_fails_when_house_panel_missing(monkeypatch):
     game.state = "f5"
     monkeypatch.setattr(home, "_look", fake_look(game))
     monkeypatch.setattr(home, "PANEL_TIMEOUT", 0.01)
+    monkeypatch.setattr(home, "HOUSE_ENTRY_WAIT", 0.01)
     async def ignore_house_tap(x, y, settle=0.8):
         game.taps.append((x, y))
     game.tap = ignore_house_tap
     with pytest.raises(TaskError) as error:
         await home.go_home(game)
     assert error.value.code == "home_house_panel_missing"
+    assert game.taps.count(home.HOUSE_BUTTON) == 3
+
+
+async def test_go_home_retaps_house_entry_until_panel_opens(monkeypatch):
+    game = FakeHomeGame()
+    game.state = "f5"
+    clicks = []
+
+    async def flaky_tap(x, y, settle=0.8):
+        if abs(x - home.HOUSE_BUTTON[0]) < 1e-4:
+            clicks.append((x, y))
+            if len(clicks) >= 2:
+                game.state = "house"
+            return
+        await FakeHomeGame.tap(game, x, y, settle)
+
+    game.tap = flaky_tap
+    monkeypatch.setattr(home, "_look", fake_look(game))
+    monkeypatch.setattr(home, "HOUSE_ENTRY_WAIT", 0.01)
+    result = await home.go_home(game)
+    assert result == {"ok": True, "house_row": 2, "arrival": "confirmed"}
+    assert len(clicks) == 2
 
 
 async def test_go_home_reports_no_unlocked_house(monkeypatch):
@@ -325,6 +348,7 @@ async def test_go_home_captures_home_screenshots_when_house_panel_missing(monkey
     game.capture_evidence = capture
     monkeypatch.setattr(home, "_look", fake_look(game))
     monkeypatch.setattr(home, "PANEL_TIMEOUT", 0.01)
+    monkeypatch.setattr(home, "HOUSE_ENTRY_WAIT", 0.01)
 
     async def ignore_house_tap(x, y, settle=0.8):
         game.taps.append((x, y))
