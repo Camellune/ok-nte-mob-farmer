@@ -48,11 +48,11 @@ def loot_heading(crop):
     return cv2.minMaxLoc(score)[1] >= 0.40
 
 
-async def read_pickup_rows(crop, captured_at, last_receipt_at, read_pixels):
+async def read_pickup_rows(crop, captured_at, last_receipt_at, read_pixels, *, region=None):
     """Return visible rows, an empty feed, or None during a brief flicker."""
     elapsed = captured_at - last_receipt_at
     if loot_heading(crop) or elapsed <= 3:
-        rows = pickup_text(await read_pixels(crop), continuation=True, crop=crop)
+        rows = pickup_text(await read_pixels(crop, region), continuation=True, crop=crop)
         if rows:
             return rows
     return None if elapsed < 1.3 else []

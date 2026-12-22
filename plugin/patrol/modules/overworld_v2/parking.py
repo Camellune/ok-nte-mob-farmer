@@ -312,12 +312,13 @@ async def _align_gate_by_map(game, point, heading, trace, parking_target):
     best_error = math.inf
     stagnant = 0
     blocked_moves = 0
+    shifted = False
     for _ in range(12):
         if parking_target.accepts(point, heading) or not inside(point):
             break
         plan_target = (
             replace(parking_target, point=(parking_target.point[0] - 0.004, parking_target.point[1]))
-            if blocked_moves
+            if shifted
             else parking_target
         )
         move = parking_move(point, heading, curvature, entrance=True, parking_target=plan_target)
@@ -367,6 +368,10 @@ async def _align_gate_by_map(game, point, heading, trace, parking_target):
         else:
             blocked_moves = 0
             minimum_hold[gear] = max(0.30, minimum_hold[gear] - 0.10)
+        if blocked_moves:
+            # Once the nose has been blocked, keep aiming west of the stop so the
+            # next moves steer back onto the lane instead of repeating the straight.
+            shifted = True
         if blocked_moves >= 2:
             await ctl.hold("s", 0.55)
             await _brake_to_rest(game, "Space")
@@ -384,11 +389,11 @@ async def _align_gate_by_map(game, point, heading, trace, parking_target):
         error = distance(point, parking_target.point) + abs(
             angle_diff_deg(parking_target.heading, heading)
         ) * 0.00065
-        if error < best_error - 0.001:
+        if error < best_error - 0.0002:
             best_error, stagnant = error, 0
         else:
             stagnant += 1
-        if stagnant >= 3:
+        if stagnant >= 4:
             break
     if parking_target.accepts(point, heading):
         return point, heading, trace

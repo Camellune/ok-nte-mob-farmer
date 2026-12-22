@@ -278,6 +278,8 @@ class NativeGame:
         self.current = None
         self.frame_id = 0
         self.width = self.height = 0
+        self.ocr_pixels = None
+        self.ocr_width = self.ocr_height = 0
         self.ocr_lock = threading.Lock()
         self.detention_fine_limit = options.budget
         self.manual_start = options.start != AUTO
@@ -317,6 +319,10 @@ class NativeGame:
         captured_at = time.monotonic()
         if frame.shape[2] == 4:
             frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+        # OCR runs on the device-resolution frame so ok-script's debug boxes stay
+        # aligned with the game window; the vision pipeline keeps the 1920x1080 copy.
+        self.ocr_pixels = frame
+        self.ocr_width, self.ocr_height = w, h
         if (w, h) != (1920, 1080):
             frame = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA)
         else:
@@ -333,6 +339,7 @@ class NativeGame:
 
     def _ocr_region(self, pixels, region):
         x, y, width, height = region
+        source = self.ocr_pixels if self.ocr_pixels is not None else pixels
         with self.ocr_lock:
             if self.input.reason:
                 raise Stopped(self.input.reason)
@@ -341,7 +348,7 @@ class NativeGame:
                 y=y,
                 to_x=x + width,
                 to_y=y + height,
-                frame=np.ascontiguousarray(pixels),
+                frame=np.ascontiguousarray(source),
                 threshold=0.48,
                 target_height=0,
             )
@@ -349,16 +356,18 @@ class NativeGame:
     async def texts(self, region=FULL, *, fresh=False):
         frame = await self.frame(fresh=fresh)
         if region not in frame.regions:
+            source = self.ocr_pixels if self.ocr_pixels is not None else frame.pixels
+            source_h, source_w = source.shape[:2]
             boxes = self._ocr_region(frame.pixels, region)
             self.input.check()
             hits = [
                 TextHit(
                     str(b.name),
                     float(b.confidence),
-                    (b.x + b.width / 2) / 1920,
-                    (b.y + b.height / 2) / 1080,
-                    b.width / 1920,
-                    b.height / 1080,
+                    (b.x + b.width / 2) / source_w,
+                    (b.y + b.height / 2) / source_h,
+                    b.width / source_w,
+                    b.height / source_h,
                 )
                 for b in boxes
             ]
@@ -371,7 +380,21 @@ class NativeGame:
     async def phone_menu_open(self, *, fresh=False):
         return phone_menu_visible(await self.texts(PHONE_MENU_ROI, fresh=fresh))
 
-    async def read_pickups(self, crop):
+    async def read_pickups(self, crop, region=None):
+        # With a known region, OCR the device frame through ok-script's region API.
+        # Passing the crop itself made ok-script draw its boxes in crop coordinates.
+        if region is not None and self.ocr_pixels is not None:
+            boxes = await asyncio.to_thread(self._ocr_region, self.ocr_pixels, region)
+            rx, ry = region[0] * 1920.0, region[1] * 1080.0
+            sx, sy = 1920.0 / self.ocr_width, 1080.0 / self.ocr_height
+            texts, scores, quads = [], [], []
+            for b in boxes:
+                x0, y0 = b.x * sx - rx, b.y * sy - ry
+                x1, y1 = (b.x + b.width) * sx - rx, (b.y + b.height) * sy - ry
+                texts.append(str(b.name))
+                scores.append(float(b.confidence))
+                quads.append([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+            return {"texts": texts, "scores": scores, "boxes": quads}
         boxes = await asyncio.to_thread(self._ocr, crop)
         return {
             "texts": [str(b.name) for b in boxes],

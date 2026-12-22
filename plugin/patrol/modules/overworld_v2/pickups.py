@@ -17,7 +17,7 @@ class PatrolPickups:
         self.previous_names = set()
         self.map_hidden_since = None
 
-    async def observe(self, crop, captured_at, *, map_visible=False):
+    async def observe(self, crop, captured_at, *, map_visible=False, region=None):
         # The map covers the notification list. It can return without its
         # heading, with the same old rows and a new material at the bottom.
         if map_visible:
@@ -27,7 +27,9 @@ class PatrolPickups:
         if self.map_hidden_since is not None:
             self.last_receipt_at += captured_at - self.map_hidden_since
             self.map_hidden_since = None
-        rows = await read_pickup_rows(crop, captured_at, self.last_receipt_at, self.read_pixels)
+        rows = await read_pickup_rows(
+            crop, captured_at, self.last_receipt_at, self.read_pixels, region=region
+        )
         if rows is None:
             return []
         starts_at_top = True
@@ -52,6 +54,7 @@ async def collect_patrol_pickups(game, current):
         yield
         return
     x, y, w, h = PICKUPS
+    pickup_region = (x / 1920.0, y / 1080.0, w / 1920.0, h / 1080.0)
     reader = PatrolPickups(current, game.read_pickups)
     ctx = game.ctx
 
@@ -62,7 +65,10 @@ async def collect_patrol_pickups(game, current):
                 if tiles is not None:
                     crop = tiles.pixels[y : y + h, x : x + w]
                     added = await reader.observe(
-                        crop, tiles.captured_at, map_visible=getattr(game, "vehicle_map_visible", False)
+                        crop,
+                        tiles.captured_at,
+                        map_visible=getattr(game, "vehicle_map_visible", False),
+                        region=pickup_region,
                     )
                     if added:
                         evidence = None

@@ -199,14 +199,14 @@ async def test_ocr_screen_scaling_and_evidence_mask(tmp_path):
     game, _ = game_stub(tmp_path)
     game.task.executor.next_frame.return_value = np.full((1440, 2560, 4), 253, np.uint8)
     game.task.ocr.return_value = [
-        SimpleNamespace(x=1100, y=572, width=104, height=44, name="编 队", confidence=0.92)
+        SimpleNamespace(x=1466, y=770, width=140, height=44, name="编 队", confidence=0.92)
     ]
     hit = await game.find("编队", (0.5, 0.5, 0.25, 0.25))
     assert hit.x == pytest.approx(0.6)
     assert hit.y == pytest.approx(0.55)
     await game.texts((0.5, 0.5, 0.25, 0.25))
     game.task.ocr.assert_called_once()
-    assert game.task.ocr.call_args.kwargs["frame"].shape == (1080, 1920, 3)
+    assert game.task.ocr.call_args.kwargs["frame"].shape == (1440, 2560, 3)
     assert (
         game.task.ocr.call_args.kwargs["x"],
         game.task.ocr.call_args.kwargs["y"],
@@ -223,6 +223,28 @@ async def test_ocr_screen_scaling_and_evidence_mask(tmp_path):
     assert data["images"] == [name] and data["status"] == "success"
     image = cv2.imdecode(np.frombuffer((game.ctx.folder / name).read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     assert image[-20:].max() < 10 and frame.pixels[-1].min() == 253
+
+
+async def test_read_pickups_uses_full_device_frame_region_ocr(tmp_path):
+    game, _ = game_stub(tmp_path)
+    game.task.executor.next_frame.return_value = np.full((1440, 2560, 3), 253, np.uint8)
+    await game.frame(fresh=True)
+    game.task.ocr.return_value = [
+        SimpleNamespace(x=120, y=600, width=27, height=27, name="甲硬币 × 44", confidence=0.95)
+    ]
+    region = (0.0, 448 / 1080, 420 / 1920, 345 / 1080)
+    crop = np.zeros((345, 420, 3), np.uint8)
+    result = await game.read_pickups(crop, region)
+    kwargs = game.task.ocr.call_args.kwargs
+    assert kwargs["frame"].shape == (1440, 2560, 3)
+    assert kwargs["x"] == pytest.approx(0.0)
+    assert kwargs["y"] == pytest.approx(448 / 1080)
+    assert kwargs["to_x"] == pytest.approx(420 / 1920)
+    assert kwargs["to_y"] == pytest.approx((448 + 345) / 1080)
+    assert result["texts"] == ["甲硬币 × 44"]
+    box = result["boxes"][0]
+    assert box[0][0] == pytest.approx(90.0)
+    assert box[0][1] == pytest.approx(2.0)
 
 
 async def test_on_other_device_notice_no_more_input(tmp_path):
