@@ -81,6 +81,15 @@ WAIT_POINTS = {
     (14, 2),
 }
 WAIT_SECONDS = 6.0
+# The 12.8 stop can relocalize a few pixels west of the lane; turning north from
+# that verge presses the nose into the rock pile at 12.10 (0.443,0.780).
+SOUTH_ENTRY_STOP_WEST_LIMIT = 0.454
+SOUTH_ENTRY_STOP_RECOVER_X = 0.458
+
+
+def south_entry_stop_needs_backout(point):
+    """True when the 12.8 map fix lands west of the dirt lane before the rocks."""
+    return point[0] < SOUTH_ENTRY_STOP_WEST_LIMIT
 NORTHWEST_STOP_RADIUS = 0.012
 # Keep the rear east of the sign at (.432, .382) until it is inside the lane.
 NORTHWEST_REVERSE_ENTRY = (0.446, 0.375)
@@ -487,6 +496,17 @@ class CampCar:
                 f"第 12 段 8 号停点大地图重定位 {pose[0][0]:.3f},{pose[0][1]:.3f}，车头 {pose[1]:.0f}°，"
                 f"原估计 {before[0]:.3f},{before[1]:.3f}"
             )
+            if south_entry_stop_needs_backout(pose[0]):
+                self.game.ctx.log(
+                    f"第 12 段 8 号停点偏西 {pose[0][0]:.3f}，先倒车回土路中间再向北"
+                )
+                await back_to_clearance(
+                    self, self.heading, axis=0, stop_at=SOUTH_ENTRY_STOP_RECOVER_X, seconds=3.0
+                )
+                self.game.ctx.log(
+                    f"第 12 段 8 号停点倒车调位后 {self.position[0]:.3f},{self.position[1]:.3f}，"
+                    f"车头 {self.heading:.0f}°"
+                )
         site = "西北支路边就近停留" if stop.get("nearby_stop") else "示范停点"
         self.game.ctx.log(f"{site} {leg.index}.{index}，停稳等 {WAIT_SECONDS:.0f} 秒")
         await asyncio.sleep(max(0.0, WAIT_SECONDS - (time.monotonic() - started)))
@@ -1189,7 +1209,7 @@ async def drive_leg(car, leg, following, first, final, retries):
                 and blocked
                 and 0.435 <= point[0] <= 0.451
                 and 0.763 <= point[1] <= 0.792
-                and 285.0 <= car.heading <= 345.0
+                and (car.heading >= 285.0 or car.heading <= 15.0)
             )
             if south_entry_rock and not cleared_south_entry_rock and recoveries < retries and not outside:
                 progress_before_rock = point

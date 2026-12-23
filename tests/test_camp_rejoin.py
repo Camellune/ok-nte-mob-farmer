@@ -62,3 +62,10 @@ def test_path_progress_exposes_the_closest_point_on_the_polyline():
     result = routes.path_progress((0.5, 0.3), line)
     assert result["closest"] == pytest.approx((0.5, 0.0))
     assert routes.path_progress((0.2, 0.4), ((0.2, 0.5),))["closest"] == (0.2, 0.5)
+
+
+def test_the_west_shifted_12_8_stop_backs_out_to_the_lane():
+    assert camp_drive.south_entry_stop_needs_backout((0.450, 0.789)) is True
+    assert camp_drive.south_entry_stop_needs_backout((0.449, 0.794)) is True
+    assert camp_drive.south_entry_stop_needs_backout((0.459, 0.793)) is False
+    assert camp_drive.south_entry_stop_needs_backout((0.462, 0.797)) is False
