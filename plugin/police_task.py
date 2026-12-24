@@ -7,12 +7,14 @@ from pathlib import Path
 from ok import TaskDisabledException
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
+from src.tasks.daily.DailyRoutineTask import register_daily_task
 
 from .patrol.errors import Stopped, TaskError
 from .patrol.group_lock import FixedGroup
 from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, HIDDEN, Options
 
 
+@register_daily_task("nte_police_patrol", enabled_by_default=True)
 class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
     group_name = FixedGroup("日常/周常")
 
@@ -36,20 +38,7 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         for key in HIDDEN:
             self.config_type[key] = {"hidden": True}
         self._active_input = None
-        self._daily = None
         self._mode_override = None
-
-    def on_create(self):
-        super().on_create()
-        from .patrol.daily import register
-
-        try:
-            self._daily = register(self)
-        except Exception as error:
-            from .patrol.daily import _warn
-
-            _warn(f"[PolicePatrol] 日常注册失败，可从一次性任务启动: {error}")
-            self._daily = None
 
     def run(self):
         super().run()
@@ -60,14 +49,9 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         from .patrol.report import Run
         from .patrol.run import run_guarded
 
-        if self._daily is None:
-            from .patrol.daily import register
+        from .patrol.daily import current_routine
 
-            try:
-                self._daily = register(self)
-            except Exception:
-                pass
-        routine = self._daily.routine if self._daily else None
+        routine = current_routine(self)
         daily = getattr(routine, "_active_routine_task", None) is self
         owner = routine if daily else self
         settings = Options.parse(self.config)
@@ -139,24 +123,11 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
     def on_destroy(self):
         if self._active_input:
             self._active_input.stop("插件已卸载")
-        if self._daily:
-            self._daily.detach(self)
-            self._daily = None
         from .patrol.detector import unload
 
         unload()
         super().on_destroy()
 
-
-try:
-    from .patrol.daily import install_bootstrap, register_entry
-
-    register_entry(PolicePatrolTask)
-    install_bootstrap(PolicePatrolTask)
-except Exception as error:
-    from .patrol.daily import _warn
-
-    _warn(f"[PolicePatrol] 模块级日常注册失败: {error}")
 
 try:
     from .patrol.group_lock import inline_task_tab

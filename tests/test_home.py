@@ -1,4 +1,6 @@
 # 回家传送与后续任务判定测试
+import sys
+import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -203,7 +205,14 @@ def fake_routine(items, pending=None, unsupported=()):
         task_for_id=lambda task_id: None if task_id in unsupported else object(),
         task_status={} if pending is None else {"pending": list(pending)},
     )
-    task = SimpleNamespace(_daily=SimpleNamespace(routine=routine))
+    host = sys.modules.get("src.tasks.daily.DailyRoutineTask")
+    if host is None:
+        host = types.ModuleType("src.tasks.daily.DailyRoutineTask")
+        host.DailyRoutineTask = type("DailyRoutineTask", (), {})
+        sys.modules["src.tasks.daily.DailyRoutineTask"] = host
+    task = SimpleNamespace(
+        executor=SimpleNamespace(get_task_by_class=lambda cls: routine)
+    )
     routine._active_routine_task = task
     return task
 
@@ -241,10 +250,10 @@ def test_following_tasks_empty_when_last_or_inactive():
 
     items = [{"id": ROW, "enabled": True}, {"id": "daily_claim", "enabled": True}]
     task = fake_routine(items)
-    task._daily.routine._active_routine_task = None
+    task.executor.get_task_by_class(object)._active_routine_task = None
     assert following_tasks(task) == []
 
-    task._daily = None
+    task.executor.get_task_by_class = lambda cls: None
     assert following_tasks(task) == []
     assert following_tasks(None) == []
 

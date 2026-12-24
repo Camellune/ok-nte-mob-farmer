@@ -44,10 +44,21 @@ def patrol_module(monkeypatch):
             self.info_set(self.INFO_DAILY_FAILURE_REASON, reason)
 
     class DailyRoutineEntry:
-        def __init__(self, task_id, task_class, enabled_by_default=False):
+        def __init__(self, task_id, task_class, enabled_by_default=False, exclusive_group=None, daily_config=False):
             self.task_id = task_id
             self.task_class = task_class
             self.enabled_by_default = enabled_by_default
+            self.exclusive_group = exclusive_group
+            self.daily_config = daily_config
+
+    def register_daily_task(task_id, *, enabled_by_default=False, exclusive_group=None, daily_config=False):
+        def decorate(cls):
+            cls.daily_routine_entry = DailyRoutineEntry(
+                task_id, cls, enabled_by_default, exclusive_group, daily_config
+            )
+            return cls
+
+        return decorate
 
     class DailyRoutineTask:
         @staticmethod
@@ -58,6 +69,7 @@ def patrol_module(monkeypatch):
     base_nte.BaseNTETask = BaseNTETask
     host.DAILY_ROUTINE_ENTRIES = ()
     host.DailyRoutineEntry = DailyRoutineEntry
+    host.register_daily_task = register_daily_task
     host.DailyRoutineTask = DailyRoutineTask
     for name, module in {
         "ok": ok,
@@ -81,8 +93,10 @@ def _make_task(patrol_module, tmp_path, monkeypatch, *, daily):
     task.config = {}
     task._mode_override = None
     task._active_input = None
+    routine = SimpleNamespace(_active_routine_task=task if daily else None)
     task.executor = SimpleNamespace(
-        interaction=SimpleNamespace(move_mouse_relative=lambda *args: True)
+        interaction=SimpleNamespace(move_mouse_relative=lambda *args: True),
+        get_task_by_class=lambda cls: routine,
     )
     task.is_browser = Mock(return_value=False)
     task.bring_to_front = Mock(return_value=True)
@@ -91,8 +105,6 @@ def _make_task(patrol_module, tmp_path, monkeypatch, *, daily):
     task.info = {}
     task.info_set = lambda key, value: task.info.__setitem__(key, value)
     task.log_info = Mock()
-    routine = SimpleNamespace(_active_routine_task=task if daily else None)
-    task._daily = SimpleNamespace(routine=routine)
     return task
 
 
