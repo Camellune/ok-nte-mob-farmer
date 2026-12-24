@@ -1,6 +1,6 @@
 {
   "file_name": "nte_police_patrol",
   "script_name": "异环 · 自动废弃演训场",
-  "version": "0.3.12-beta.1",
+  "version": "0.3.12-beta.2",
   "tasks": [["police_task", "PolicePatrolTask"]]
 }
