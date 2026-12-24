@@ -75,6 +75,7 @@ WAIT_POINTS = {
     (9, 2),
     (10, 1),
     (11, 2),
+    (12, 7),
     (12, 8),
     (13, 2),
     (13, 9),
@@ -394,6 +395,7 @@ class CampCar:
             (4, 7): "camp_north_road",
             (9, 2): "camp_bridge_stop",
             (11, 2): "camp_bridge_stop",
+            (12, 7): "camp_south_corner",
             (14, 2): "camp_northbound_lane",
         }.get((leg.index, index))
         if prefix:
@@ -406,6 +408,10 @@ class CampCar:
                 label + "_map", frame=self.game.last_parked_world_map[2]
             )
             stop["map_pose"] = {"position": self.position, "heading": self.heading}
+            if leg.index == 12 and index == 7:
+                self.game.ctx.log(
+                    f"第 12 段 7 号停点大地图核位 {self.position[0]:.3f},{self.position[1]:.3f}，车头 {self.heading:.0f}°"
+                )
             if leg.points[index] == CAMP_NORTHEAST_BRIDGE_STOP:
                 along, _, aligned = northeast_bridge_guidance(self.position, self.heading)
                 if not aligned or not -0.003 <= along <= 0.026:

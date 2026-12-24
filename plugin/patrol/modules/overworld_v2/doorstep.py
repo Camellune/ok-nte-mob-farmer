@@ -37,6 +37,11 @@ DOORSTEP_ROUTE = "south-gate-doorstep-west-8"
 # The third drive turned from the yellow centre line here. Its approach leaves
 # a lane of turning room before the right shoulder, even from an angled pickup.
 ROAD_TURN = (0.150, 1.646)
+# Upstream fence shoulder: a loose panel can ride up against the car a little
+# past the shoulder; the car at (.106, 1.612) in 帐篷西侧向北 stalled there.
+FENCE_SHOULDER = 8.0 / 168.0
+FENCE_EDGE_Y = ROAD_TURN[1] - FENCE_SHOULDER
+FENCE_CLEAR_Y = FENCE_EDGE_Y - 2.0 / 168.0
 # The successful approaches passed north of the first tree, then east of the
 # second trunk at (.501, 1.087) before straightening on the gate's dirt road.
 SLOPE = (
@@ -178,6 +183,43 @@ def _course(stage, point, heading):
         return stage, bearing_deg(point, _slope_aim(point)), bend_speed
     ahead = point[1] - DOORSTEP.point[1]
     return "门前", bearing_deg(point, _slope_aim(point)), min(35.0, max(9.0, ahead * 300.0))
+
+
+def _at_fence(stage, point, heading):
+    # Only back into the lane we just crossed, never out of the woods.
+    return (
+        stage in ("帐篷西端右转", "帐篷西侧向北")
+        and abs(angle_diff_deg(0.0, heading)) <= 20.0
+        and abs(point[0] - SLOPE[0][0]) <= FENCE_SHOULDER
+        and FENCE_CLEAR_Y <= point[1] <= ROAD_TURN[1]
+    )
+
+
+async def _back_from_fence(game, stage):
+    await game.input.release()
+    await _brake_to_rest(game, "Space")
+    game.gate_map_phase = "recovery"
+    try:
+        before, yaw = await vehicle_map_fix(game)
+    finally:
+        game.gate_map_phase = "driving"
+    if not _at_fence(stage, before, yaw):
+        return None
+    game.ctx.log("铁网口持续给油无位移，沿车身直退一次，停车核对路肩位置")
+    await game.input.hold("s", 1.0)
+    await _brake_to_rest(game, "Space")
+    game.gate_map_phase = "recovery"
+    try:
+        after, heading = await vehicle_map_fix(game)
+    finally:
+        game.gate_map_phase = "driving"
+    game.gate_obstacle_recoveries.append(
+        {"obstacle": "fence", "before": before, "after": after,
+         "heading_before": yaw, "heading_after": heading}
+    )
+    if after[1] - before[1] < 0.006 or abs(angle_diff_deg(0.0, heading)) > 20.0:
+        return None
+    return after, heading
 
 
 def _slope_obstacle(point):
@@ -354,10 +396,14 @@ async def _drive_slope(game, launch):
                         await pulse_throttle(game, 0.9, 0.0, steer_key="d", steer_seconds=0.45)
                     previous = last_moving = last_yaw = last_speed = time.monotonic()
                     continue
-                obstacle = _slope_obstacle(point)
+                obstacle = "fence" if _at_fence(stage, point, heading) else _slope_obstacle(point)
                 if obstacle and obstacle not in recovered_obstacles:
                     recovered_obstacles.add(obstacle)
-                    settled = await _back_from_slope_tree(game, fallback_obstacle=obstacle)
+                    settled = (
+                        await _back_from_fence(game, stage)
+                        if obstacle == "fence"
+                        else await _back_from_slope_tree(game, fallback_obstacle=obstacle)
+                    )
                     if settled is not None:
                         point, heading = settled
                         fix_seen = None
@@ -371,7 +417,9 @@ async def _drive_slope(game, launch):
                         fix = game.gate_obstacle_recoveries[-1]
                         raise TaskError(
                             "overworld_v2_road_stalled",
-                            "上坡树旁倒车后未取得足够间距",
+                            "倒车后未确认足够的起步空间或朝向"
+                            if obstacle == "fence"
+                            else "上坡树旁倒车后未取得足够间距",
                             details={
                                 "position": fix["after"],
                                 "map_pose": {"position": fix["after"], "heading": fix["heading_after"]},

@@ -69,3 +69,16 @@ def test_the_west_shifted_12_8_stop_backs_out_to_the_lane():
     assert camp_drive.south_entry_stop_needs_backout((0.449, 0.794)) is True
     assert camp_drive.south_entry_stop_needs_backout((0.459, 0.793)) is False
     assert camp_drive.south_entry_stop_needs_backout((0.462, 0.797)) is False
+
+
+def test_fence_stall_at_the_tent_shoulder_is_recognised():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    assert doorstep._at_fence("帐篷西侧向北", (0.106, 1.612), 1.0) is True
+    assert doorstep._at_fence("帐篷西端右转", (0.131, 1.640), 0.0) is True
+    assert doorstep._at_fence("上坡", (0.106, 1.612), 1.0) is False
+    assert doorstep._at_fence("帐篷西侧向北", (0.250, 1.400), 1.0) is False
+
+
+def test_the_south_corner_gets_a_map_check_before_the_last_turn():
+    assert (12, 7) in camp_drive.WAIT_POINTS
