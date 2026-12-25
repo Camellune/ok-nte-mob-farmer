@@ -11,7 +11,7 @@ from src.tasks.daily.DailyRoutineTask import register_daily_task
 
 from .patrol.errors import Stopped, TaskError
 from .patrol.group_lock import FixedGroup
-from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, HIDDEN, Options
+from .patrol.options import CHOICES, DEFAULTS, DESCRIPTIONS, FULL, HIDDEN, Options
 
 
 @register_daily_task("nte_police_patrol", enabled_by_default=True)
@@ -46,7 +46,7 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
 
     def do_run(self):
         from .patrol.native import NativeGame
-        from .patrol.report import Run
+        from .patrol.report import Run, succeeded_today
         from .patrol.run import run_guarded
 
         from .patrol.daily import current_routine
@@ -57,6 +57,10 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         settings = Options.parse(self.config)
         if self._mode_override:
             settings = replace(settings, mode=self._mode_override)
+        if settings.skip_after_daily_success and settings.mode == FULL and succeeded_today():
+            self.info_set("本轮结果", "今日已成功一次，跳过")
+            self.log_info("[警车] 今日已成功一次，跳过")
+            return True
         report = Run(self, settings.mode)
         report.data["entry"] = "daily" if daily else "onetime"
         game = None

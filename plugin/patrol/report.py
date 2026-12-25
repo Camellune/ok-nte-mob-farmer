@@ -11,6 +11,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .options import FULL
+
 
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 RUN_DIR_PATTERN = re.compile(r"^\d{8}-\d{6}-\d{6}$")
@@ -38,6 +40,27 @@ def json_default(value):
     if isinstance(value, np.ndarray):
         return {"shape": list(value.shape)}
     return str(value)
+
+
+def succeeded_today(base=None):
+    root = base or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "OK-NTE" / "PolicePatrol"
+    prefix = datetime.now().astimezone().strftime("%Y%m%d") + "-"
+    if not root.is_dir():
+        return False
+    for entry in root.iterdir():
+        if (
+            not entry.is_dir()
+            or not RUN_DIR_PATTERN.match(entry.name)
+            or not entry.name.startswith(prefix)
+        ):
+            continue
+        try:
+            data = json.loads((entry / "report.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("status") == "success" and data.get("mode") == FULL:
+            return True
+    return False
 
 
 class Run:

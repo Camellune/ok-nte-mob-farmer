@@ -16,10 +16,12 @@ CHOICES = {}
 DEFAULTS = {
     "统计素材": True,
     "保留现场截图": True,
+    "当天成功一次后跳过": True,
 }
 DESCRIPTIONS = {
     "统计素材": "读取左侧获得道具通知，去重后记入本轮报告。可能漏读。",
     "保留现场截图": "在本机保存遮住底部 UID 的关键帧及失败画面。关掉后只写报告。",
+    "当天成功一次后跳过": "当天完整巡场成功一次后，再次启动直接跳过，不再重复巡场。",
 }
 
 HIDDEN = [
@@ -55,6 +57,7 @@ class Options:
     budget: int
     pickups: bool
     screenshots: bool
+    skip_after_daily_success: bool
     strafe: float
     camera_scale: float
 
@@ -64,13 +67,14 @@ class Options:
         for key, items in CHOICES.items():
             if values[key] not in items:
                 raise TaskError("invalid_config", f"请重新选择「{key}」")
-        for key in ("保留现场截图", "统计素材"):
+        for key in DEFAULTS:
             if type(values[key]) is not bool:
                 raise TaskError("invalid_config", f"请重新设置「{key}」")
         return cls(
             **GENERATED,
             pickups=values["统计素材"],
             screenshots=values["保留现场截图"],
+            skip_after_daily_success=values["当天成功一次后跳过"],
         )
 
     @classmethod

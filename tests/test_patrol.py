@@ -408,7 +408,7 @@ def test_config_layout_sub_config_and_hidden():
     from plugin.patrol.options import CHOICES, DEFAULTS, HIDDEN
 
     assert set(CHOICES) == set()
-    assert set(DEFAULTS) == {"统计素材", "保留现场截图"}
+    assert set(DEFAULTS) == {"统计素材", "保留现场截图", "当天成功一次后跳过"}
     assert {
         "失败重试次数",
         "脱困重试次数",
