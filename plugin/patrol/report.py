@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import cv2
@@ -15,7 +15,20 @@ from .options import FULL
 
 
 RETENTION_SECONDS = 7 * 24 * 60 * 60
+GAME_DAY_RESET_HOUR = 5
 RUN_DIR_PATTERN = re.compile(r"^\d{8}-\d{6}-\d{6}$")
+
+
+def game_day(when=None):
+    moment = datetime.now().astimezone() if when is None else when
+    return (moment - timedelta(hours=GAME_DAY_RESET_HOUR)).strftime("%Y%m%d")
+
+
+def _receipt_game_day(entry, data):
+    recorded = data.get("game_day")
+    if isinstance(recorded, str) and len(recorded) == 8 and recorded.isdigit():
+        return recorded
+    return game_day(datetime.strptime(entry.name, "%Y%m%d-%H%M%S-%f"))
 
 
 def prune_old_runs(root, *, now=None):
@@ -42,24 +55,26 @@ def json_default(value):
     return str(value)
 
 
-def succeeded_today(base=None):
+def succeeded_today(base=None, *, now=None):
     root = base or Path(os.getenv("LOCALAPPDATA") or Path.home()) / "OK-NTE" / "PolicePatrol"
-    prefix = datetime.now().astimezone().strftime("%Y%m%d") + "-"
     if not root.is_dir():
         return False
+    today = game_day(now)
     for entry in root.iterdir():
-        if (
-            not entry.is_dir()
-            or not RUN_DIR_PATTERN.match(entry.name)
-            or not entry.name.startswith(prefix)
-        ):
+        if not entry.is_dir() or not RUN_DIR_PATTERN.match(entry.name):
             continue
-        try:
-            data = json.loads((entry / "report.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if data.get("status") == "success" and data.get("mode") == FULL:
-            return True
+        reports = [entry / "report.json"] + sorted(entry.glob("report-*.json"))
+        for report in reports:
+            try:
+                data = json.loads(report.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (
+                data.get("status") == "success"
+                and data.get("mode") == FULL
+                and _receipt_game_day(entry, data) == today
+            ):
+                return True
     return False
 
 
@@ -142,7 +157,13 @@ class Run:
                 self.log(f"无法保存本次记录 {error}")
 
     def finish(self, status, detail):
-        self.data.update(status=status, message=detail)
+        moment = datetime.now().astimezone()
+        self.data.update(
+            status=status,
+            message=detail,
+            finished_at=moment.isoformat(timespec="seconds"),
+            game_day=game_day(moment),
+        )
         self.flush()
         self.task.info_set("本轮结果", detail)
         self.log(detail)
