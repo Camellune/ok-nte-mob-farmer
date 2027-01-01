@@ -49,10 +49,10 @@ class PolicePatrolTask(NTEOneTimeTask, BaseNTETask):
         from .patrol.report import Run, succeeded_today
         from .patrol.run import run_guarded
 
-        from .patrol.daily import current_routine
+        from .patrol.daily import ROW, current_routine, is_routine_active
 
         routine = current_routine(self)
-        daily = getattr(routine, "_active_routine_task", None) is self
+        daily = is_routine_active(routine, ROW)
         owner = routine if daily else self
         settings = Options.parse(self.config)
         if self._mode_override:

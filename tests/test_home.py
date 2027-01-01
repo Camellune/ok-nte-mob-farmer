@@ -200,10 +200,20 @@ async def test_match_finds_template_at_known_position():
 
 
 def fake_routine(items, pending=None, unsupported=()):
+    class _Status:
+        def __init__(self, name):
+            self.name = name
+
+    active = pending is not None and ROW in pending
+    status = {}
+    if pending is not None:
+        for task_id in pending:
+            status[task_id] = _Status("RUNNING" if task_id == ROW else "PENDING")
     routine = SimpleNamespace(
         normalize_items=lambda: items,
         task_for_id=lambda task_id: None if task_id in unsupported else object(),
-        task_status={} if pending is None else {"pending": list(pending)},
+        task_status=status,
+        current_task_key=ROW if active else None,
     )
     host = sys.modules.get("src.tasks.daily.DailyRoutineTask")
     if host is None:
@@ -213,7 +223,6 @@ def fake_routine(items, pending=None, unsupported=()):
     task = SimpleNamespace(
         executor=SimpleNamespace(get_task_by_class=lambda cls: routine)
     )
-    routine._active_routine_task = task
     return task
 
 
@@ -250,7 +259,7 @@ def test_following_tasks_empty_when_last_or_inactive():
 
     items = [{"id": ROW, "enabled": True}, {"id": "daily_claim", "enabled": True}]
     task = fake_routine(items)
-    task.executor.get_task_by_class(object)._active_routine_task = None
+    task.executor.get_task_by_class(object).current_task_key = None
     assert following_tasks(task) == []
 
     task.executor.get_task_by_class = lambda cls: None

@@ -3,6 +3,7 @@ from importlib import import_module
 
 ROW = "nte_police_patrol"
 HOST_MODULE = "src.tasks.daily.DailyRoutineTask"
+PENDING = "PENDING"
 
 
 def _log(message, level="info"):
@@ -30,11 +31,20 @@ def current_routine(task):
         return None
 
 
+def current_task_id(routine):
+    key = getattr(routine, "current_task_key", None)
+    return key if isinstance(key, str) else None
+
+
+def is_routine_active(routine, task_id):
+    return routine is not None and current_task_id(routine) == task_id
+
+
 def following_tasks(task):
     if task is None:
         return []
     routine = current_routine(task)
-    if routine is None or getattr(routine, "_active_routine_task", None) is not task:
+    if not is_routine_active(routine, ROW):
         return []
     normalize = getattr(routine, "normalize_items", None)
     if not callable(normalize):
@@ -50,15 +60,13 @@ def following_tasks(task):
     if index < 0:
         return []
     status = getattr(routine, "task_status", None)
-    pending = status.get("pending") if isinstance(status, dict) else None
-    remaining = set(pending) if isinstance(pending, list) else None
     lookup = getattr(routine, "task_for_id", None)
     out = []
     for item in items[index + 1 :]:
         if not isinstance(item, dict) or not item.get("enabled"):
             continue
         task_id = item.get("id")
-        if remaining is not None and task_id not in remaining:
+        if isinstance(status, dict) and getattr(status.get(task_id), "name", None) != PENDING:
             continue
         if callable(lookup):
             try:

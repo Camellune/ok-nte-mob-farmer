@@ -93,7 +93,7 @@ def _make_task(patrol_module, tmp_path, monkeypatch, *, daily):
     task.config = {}
     task._mode_override = None
     task._active_input = None
-    routine = SimpleNamespace(_active_routine_task=task if daily else None)
+    routine = SimpleNamespace(current_task_key="nte_police_patrol" if daily else None)
     task.executor = SimpleNamespace(
         interaction=SimpleNamespace(move_mouse_relative=lambda *args: True),
         get_task_by_class=lambda cls: routine,

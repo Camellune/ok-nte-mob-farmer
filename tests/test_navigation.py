@@ -134,9 +134,9 @@ async def test_cancelled_drag_always_releases_mouse(monkeypatch):
 def test_daily_owner_controls_pause_even_when_child_is_not_queued():
     ctl, _ = make_input()
     ctl.task._enabled = False
-    ctl.owner = NS(_enabled=True, _active_routine_task=ctl.task)
+    ctl.owner = NS(_enabled=True, current_task_key="nte_police_patrol")
     ctl.check()
-    ctl.owner._active_routine_task = None
+    ctl.owner.current_task_key = None
     with pytest.raises(Stopped):
         ctl.check()
 

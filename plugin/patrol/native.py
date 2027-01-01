@@ -56,11 +56,11 @@ class NativeInput:
         """Stop requests from the host or the user; these end the round instead of waiting."""
         if self.executor.exit_event.is_set() or not self.owner._enabled:
             return "任务已停止"
-        if (
-            self.owner is not self.task
-            and getattr(self.owner, "_active_routine_task", None) is not self.task
-        ):
-            return "日常任务已切换"
+        if self.owner is not self.task:
+            from .daily import ROW, current_task_id
+
+            if current_task_id(self.owner) != ROW:
+                return "日常任务已切换"
         job = self.executor.current_job
         if job is not None and job.cancel_requested:
             return "任务已取消"
