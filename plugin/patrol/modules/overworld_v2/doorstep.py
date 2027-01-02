@@ -93,12 +93,13 @@ async def launch_toward_west(game, pose):
     }
 
 
-def _slope_aim(point):
+def _slope_aim(point, lead=None):
     # Look through the bend early enough to finish turning before the gate.
     projections = [segment_progress(point, a, b) for a, b in zip(SLOPE, SLOPE[1:])]
     index = min(range(len(projections)), key=lambda i: projections[i]["deviation"])
     start = projections[index]["closest"]
-    lead = 0.075 if point[0] < 0.45 else 0.030
+    if lead is None:
+        lead = 0.075 if point[0] < 0.45 else 0.030
     for end in SLOPE[index + 1 :]:
         length = distance(start, end)
         if lead < length:
@@ -108,8 +109,16 @@ def _slope_aim(point):
     return DOORSTEP.point
 
 
+def _lane_aim(point, deviation):
+    lead = 0.050 if deviation > 0.014 else 0.075
+    return bearing_deg(point, _slope_aim(point, lead=lead))
+
+
 def _northbound_aim(point):
-    aim = bearing_deg(point, SLOPE[0])
+    if distance(point, SLOPE[0]) > 0.045:
+        aim = bearing_deg(point, SLOPE[0])
+    else:
+        aim = bearing_deg(point, _slope_aim(point, lead=0.060))
     lateral = point[0] - SLOPE[0][0]
     if abs(lateral) > 0.0075:
         correction = min(12.0, (abs(lateral) - 0.0075) * 1800.0)
@@ -193,6 +202,16 @@ def _at_fence(stage, point, heading):
         and abs(point[0] - SLOPE[0][0]) <= FENCE_SHOULDER
         and FENCE_CLEAR_Y <= point[1] <= ROAD_TURN[1]
     )
+
+
+def _stall_obstacle(stage, point, heading):
+    if _at_fence(stage, point, heading):
+        return "fence"
+    obstacle = _slope_obstacle(point)
+    if obstacle is None and stage == "上坡" and point[0] < 0.30:
+        if path_progress(point, SLOPE)["deviation"] > 0.012:
+            return "lower_slope_off_lane"
+    return obstacle
 
 
 async def _back_from_fence(game, stage):
@@ -361,11 +380,11 @@ async def _drive_slope(game, launch):
             if stage in ("上坡", "门前"):
                 lane = path_progress(point, SLOPE)
                 if lane["deviation"] > 0.010:
-                    aim = bearing_deg(point, lane["closest"])
+                    aim = _lane_aim(point, lane["deviation"])
                     desired_speed = min(desired_speed, 18.0 if lane["deviation"] > 0.014 else 24.0)
                     if now - last_log >= 0.8:
                         game.ctx.log(
-                            f"{stage}偏离记录坡线 {lane['deviation']:.3f}，回指安全点，限速 {desired_speed:.0f}"
+                            f"{stage}偏离记录坡线 {lane['deviation']:.3f}，向坡线前点回正，限速 {desired_speed:.0f}"
                         )
             if stage == "门前" and point[1] <= DOORSTEP.point[1] + DOORSTEP_BRAKE_MARGIN + max(
                 0.003, speed * 0.00038
@@ -396,7 +415,7 @@ async def _drive_slope(game, launch):
                         await pulse_throttle(game, 0.9, 0.0, steer_key="d", steer_seconds=0.45)
                     previous = last_moving = last_yaw = last_speed = time.monotonic()
                     continue
-                obstacle = "fence" if _at_fence(stage, point, heading) else _slope_obstacle(point)
+                obstacle = _stall_obstacle(stage, point, heading)
                 if obstacle and obstacle not in recovered_obstacles:
                     recovered_obstacles.add(obstacle)
                     settled = (

@@ -93,6 +93,40 @@ def test_gate_bend_leaves_room_on_both_sides_of_the_successful_line():
     assert abs(straight_aim) < 14.0
 
 
+def test_slope_entry_turns_in_before_the_corner():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    late = doorstep._northbound_aim((0.103, 1.470))
+    entry = doorstep._northbound_aim((0.103, 1.485))
+    assert 20.0 < entry < 45.0
+    assert entry < late < 60.0
+
+
+def test_off_lane_slope_aim_looks_ahead_instead_of_back_at_the_closest_point():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+    from plugin.patrol.modules.overworld_v2.routes import angle_diff_deg
+
+    point = (0.108, 1.437)
+    lane = doorstep.path_progress(point, doorstep.SLOPE)
+    assert lane["deviation"] > 0.010
+    aim = doorstep._lane_aim(point, lane["deviation"])
+    _, course_aim, _ = doorstep._course("上坡", point, 29.0)
+    assert 30.0 < aim < 70.0
+    assert abs(angle_diff_deg(aim, course_aim)) <= 12.0
+    west = (0.100, 1.449)
+    west_aim = doorstep._lane_aim(west, doorstep.path_progress(west, doorstep.SLOPE)["deviation"])
+    assert 25.0 < west_aim < 70.0
+
+
+def test_off_lane_lower_slope_stall_is_classified_for_recovery():
+    from plugin.patrol.modules.overworld_v2 import doorstep
+
+    assert doorstep._stall_obstacle("上坡", (0.171, 1.355), 330.0) == "lower_slope_off_lane"
+    assert doorstep._stall_obstacle("上坡", (0.1695, 1.3489), 310.0) == "lower_slope_off_lane"
+    assert doorstep._stall_obstacle("上坡", (0.150, 1.406), 45.0) is None
+    assert doorstep._stall_obstacle("公路直行", (0.171, 1.355), 330.0) is None
+
+
 async def test_upper_tree_backoff_confirms_location_and_actual_motion(monkeypatch):
     from plugin.patrol.modules.overworld_v2 import doorstep, driving
 
